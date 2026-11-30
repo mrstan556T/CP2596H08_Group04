@@ -1,1 +1,3 @@
-# CP2596H08_Group04
+<p align="center">
+  <img src="./banner.svg" width="100%" alt="mrstan556T animated banner" />
+</p>
