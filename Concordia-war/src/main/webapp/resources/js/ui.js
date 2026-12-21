@@ -1,0 +1,222 @@
+export const $ = (selector, root = document) => root.querySelector(selector);
+export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+export const actions = {},
+  forms = {},
+  changes = {};
+export const esc = (s) =>
+  String(s ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+export const icon = (name, size = 18) =>
+  `<i data-lucide="${name}" width="${size}" height="${size}" aria-hidden="true"></i>`;
+export const btn = (label, action, id = '', cls = '', attrs = '') =>
+  `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}" ${attrs}>${label}</button>`;
+export const ib = (name, title, action, id = '', cls = '') =>
+  btn(icon(name), action, id, 'round ' + cls, `aria-label="${title}" title="${title}"`);
+export const submit = (label) => `<button class="primary" type="submit">${label}</button>`;
+export const img = (n, alt = '', cls = '') =>
+  `<img src="resources/assets/${n}.jpg" alt="${esc(alt)}" class="${cls}">`;
+export const field = (title, name, value = '', type = 'text', extra = 'required') =>
+  `<label>${title}<input name="${name}" type="${type}" value="${esc(value)}" ${extra}></label>`;
+export const area = (title, name, value = '', attrs = 'required') =>
+  `<label>${title}<textarea name="${name}" rows="3" ${attrs}>${esc(value)}</textarea></label>`;
+export const select = (label, name, options, current = 0, attr = '') =>
+  `<label>${label}<select name="${name}" ${attr}>${options.map((t, i) => `<option value="${i}" ${i == current ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+export const toggle = (label, name, on = false, id = '') =>
+  `<label class="toggle"><input type="checkbox" name="${name}" data-id="${esc(id)}" ${on ? 'checked' : ''}>${label}</label>`;
+export const badge = (t) => `<span class="badge">${t}</span>`;
+export const panel = (title, body, cls = '') =>
+  `<section class="panel ${cls}">${title ? `<h3>${title}</h3>` : ''}${body}</section>`;
+export const tabs = (names, action, active) =>
+  `<div class="row tabs">${names.map((n, i) => btn(n, action, i, active == i ? 'active' : '', `aria-pressed="${active == i}"`)).join('')}</div>`;
+export const table = (cols, rows, blank = '<p>No records yet.</p>') =>
+  !rows.length
+    ? `<div class="table table-blank">${blank}</div>`
+    : `<div class="table"><table><thead><tr>${cols.map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((t) => `<td>${t}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+export const stack = (body) => `<div class="stack">${body}</div>`;
+export function paint() {
+  lucide.createIcons({ attrs: { 'stroke-width': 1.7 } });
+  $$('svg[data-lucide]').forEach((el) => el.removeAttribute('data-lucide'));
+}
+export function modal(title, html, cls = '') {
+  const el = document.createElement('dialog');
+  el.className = cls;
+  el.setAttribute('aria-label', title);
+  el.innerHTML = `<div class="modalbar"><h2>${title}</h2>${ib('x', 'Close', 'close')}</div><div class="body stack">${html}</div>`;
+  el.addEventListener('close', () => {
+    if (el.contains($('#toast'))) document.body.append($('#toast'));
+    el.remove();
+  });
+  el.onclick = (e) => {
+    if (
+      e.target === el &&
+      (e.clientX < el.getBoundingClientRect().left ||
+        e.clientX > el.getBoundingClientRect().right ||
+        e.clientY < el.getBoundingClientRect().top ||
+        e.clientY > el.getBoundingClientRect().bottom)
+    )
+      el.close();
+  };
+  document.body.append(el);
+  assignIds(el);
+  el.showModal();
+  paint();
+  return el;
+}
+export const topDialog = () => $$('dialog[open]').at(-1);
+export const close = () => topDialog()?.close();
+actions.close = close;
+let timer;
+export function toast(message) {
+  const t = $('#toast');
+  (topDialog() || document.body).append(t);
+  t.textContent = message;
+  t.classList.add('show');
+  clearTimeout(timer);
+  timer = setTimeout(() => t.classList.remove('show'), 3000);
+}
+export function wire() {
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-do]');
+    if (b) actions[b.dataset.do]?.(b.dataset.id, b, e);
+  });
+  document.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = e.target;
+    if (!f.reportValidity()) return;
+    const handler = forms[f.dataset.form];
+    if (handler) handler(f);
+    else showUnavailable(f);
+  });
+  document.addEventListener('change', (e) => changes[e.target.name]?.(e.target));
+  document.addEventListener(
+    'error',
+    (e) => {
+      if (e.target.tagName === 'IMG') {
+        e.target.classList.add('fallback');
+        e.target.removeAttribute('src');
+        e.target.alt = '';
+      }
+    },
+    true,
+  );
+}
+
+export const empty = (title, body, name = 'inbox') =>
+  `<div class="empty">${icon(name, 32)}<h3>${title}</h3><p>${body}</p></div>`;
+export const form = (key, content, button) =>
+  `<form class="stack" method="post" data-form="${key}">${content}${submit(button)}<p class="feedback" role="status"></p></form>`;
+export function showUnavailable(f) {
+  $('.feedback', f).textContent = 'Server unavailable. Nothing was sent.';
+}
+export const upload = (title, name = 'avatarFile', required = false) =>
+  field(title, name, '', 'file', 'accept="image/jpeg,image/png,image/webp" ' + (required ? 'required' : '')) +
+  `<img data-preview="${name}" hidden class="preview" alt="Image preview">`;
+document.addEventListener('input', ({ target: b }) => {
+  if (!b.form) return;
+  for (const el of b.form.querySelectorAll('input,textarea')) el.setCustomValidity('');
+  const msg = $('.feedback', b.form);
+  if (msg) msg.textContent = '';
+  if (b.type === 'file') {
+    const image = $(`[data-preview="${b.name}"]`, b.form);
+    if (!image) return;
+    const file = b.files[0];
+    image.hidden = true;
+    if (file && ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      const url = URL.createObjectURL(file);
+      image.onload = () => {
+        URL.revokeObjectURL(url);
+        image.hidden = false;
+      };
+      image.onerror = () => {
+        URL.revokeObjectURL(url);
+        image.hidden = true;
+      };
+      image.src = url;
+    }
+  }
+});
+document.addEventListener(
+  'submit',
+  (e) => {
+    const f = e.target,
+      fields = f.elements;
+    for (const el of f.querySelectorAll('input,textarea')) {
+      if (el.disabled) continue;
+      if (el.required && el.type !== 'password' && !el.value.trim()) el.setCustomValidity('Enter a value.');
+      if (
+        el.type === 'file' &&
+        el.files[0] &&
+        !['image/jpeg', 'image/png', 'image/webp'].includes(el.files[0].type)
+      )
+        el.setCustomValidity('Choose a JPEG, PNG or WebP image.');
+    }
+    if (
+      fields.confirmPassword &&
+      fields.confirmPassword.value !== (fields.newPassword || fields.password).value
+    )
+      fields.confirmPassword.setCustomValidity('Passwords do not match.');
+    if (
+      fields.minCommissionFloor &&
+      Number(fields.minCommissionFloor.value) > Number(fields.defaultCommission.value)
+    )
+      fields.minCommissionFloor.setCustomValidity('The minimum fee cannot exceed the platform fee.');
+    if (fields.refundEarlyPct) {
+      if (
+        +fields.refundEarlyPct.value < +fields.refundStandardPct.value ||
+        +fields.refundStandardPct.value < +fields.refundLatePct.value
+      )
+        fields.refundStandardPct.setCustomValidity(
+          'Refund percentages cannot rise as the start time approaches.',
+        );
+      if (Date.parse(fields.effectiveAt.value + ':00+07:00') <= Date.now())
+        fields.effectiveAt.setCustomValidity('Choose a future date and time in Vietnam.');
+    }
+    if (
+      fields.perUserLimit &&
+      fields.stockQuantity &&
+      +fields.perUserLimit.value > +fields.stockQuantity.value
+    )
+      fields.perUserLimit.setCustomValidity('The member limit cannot exceed the campaign quantity.');
+    if (fields.startDate && Date.parse(fields.startDate.value + '+07:00') <= Date.now())
+      fields.startDate.setCustomValidity('Choose a future start time in Vietnam.');
+    if (fields.endDate && fields.endDate.value <= fields.startDate.value)
+      fields.endDate.setCustomValidity('The end time must be after the start time.');
+    if (
+      fields.newPassword &&
+      fields.currentPassword &&
+      fields.newPassword.value === fields.currentPassword.value
+    )
+      fields.newPassword.setCustomValidity('Choose a different password.');
+    if (
+      fields.expiryDate?.value &&
+      fields.expiryDate.value < new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
+    )
+      fields.expiryDate.setCustomValidity('Choose today or a later date.');
+    if (!f.reportValidity()) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  },
+  true,
+);
+export function assignIds(root = document) {
+  for (const [i, el] of [...root.querySelectorAll('input,select,textarea,button')].entries()) {
+    if (el.id) continue;
+    const prefix = el.matches('button')
+      ? 'btn'
+      : el.matches('select')
+        ? 'sel'
+        : el.type === 'number'
+          ? 'num'
+          : 'txt';
+    const name = el.name || el.dataset.do || el.closest('form')?.dataset.form || 'control';
+    el.id = (el.closest('dialog') ? 'dialog' : '') + prefix + name[0].toUpperCase() + name.slice(1) + i;
+  }
+}
+
+// Internal pages share the same heading hierarchy and seasonal cover.
+export function pageHeader(title, description, controls = '') {
+  return `<header class="desk-title"><div><h1>${esc(title)}</h1><p>${esc(description)}</p></div>${controls ? `<div class="row">${controls}</div>` : ''}</header>`;
+}

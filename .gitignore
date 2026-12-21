@@ -1,0 +1,11 @@
+target/
+*.class
+*.log
+node_modules/
+nbproject/private/
+.idea/
+*.iml
+.env
+database.local.properties*
+
+services.local.properties*

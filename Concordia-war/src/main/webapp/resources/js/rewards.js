@@ -1,0 +1,351 @@
+import { request } from './gateway.js';
+import { icon, actions, btn, $, modal, esc, table, paint, toast, field, changes } from './ui.js';
+
+const units = (n) => Number.isSafeInteger(n) && n >= 0;
+actions.attendance = async (_, b) => {
+  if (b.disabled) return;
+  b.disabled = true;
+  try {
+    const result = await request('rewards.daily', {});
+    if (!b.isConnected) return;
+    if (result?.status === 'ALREADY_CLAIMED') b.textContent = 'Already claimed today';
+    else if (result?.status === 'CLAIMED' && units(result.coins))
+      b.textContent = 'Claimed ' + result.coins + ' coins';
+    else throw new Error();
+    document.dispatchEvent(new Event('rewardschange'));
+  } catch {
+    toast('Check-in not confirmed. Check your coin history.');
+    b.disabled = false;
+  }
+};
+export async function mountRewards() {
+  const root = $('#reward-stock');
+  if (!root) return;
+  try {
+    const r = await request('rewards.inventory', {});
+    if (!root.isConnected) return;
+    if (!units(r.balance) || !Array.isArray(r.offers) || !Array.isArray(r.vouchers)) throw new Error();
+    const offers = r.offers.filter(
+      (o) => o.id && units(o.cost) && o.stock >= 0 && (!o.expiresAt || Date.parse(o.expiresAt) > Date.now()),
+    );
+    root.innerHTML = `<div class="reward-summary"><h3><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</h3><a href="#/member/games">Earn more ${icon('arrow-right', 16)}</a></div>
+ <div class="offer-board">${
+   offers
+     .map(
+       (o, i) => `<article class="redeem-card">
+ <small>${icon('ticket', 18)} ${o.type === 'HOST_FEE' ? 'For organizers' : o.type === 'TICKET' ? 'For attendees' : 'Voucher'}</small>
+ <h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p>
+ <div><strong>${o.cost} coins</strong>${o.stock === 0 ? 'Out of stock' : o.cost > r.balance ? `<a href="#/member/games">Earn ${o.cost - r.balance} more</a>` : btn('Redeem', 'redeemOffer', i, 'primary')}</div></article>`,
+     )
+     .join('') || '<p>No more offers available right now.</p>'
+ }</div>`;
+    paint();
+    root
+      .querySelectorAll('[data-do=redeemOffer]')
+      .forEach((b) => (b.onclick = () => redeem(offers[b.dataset.id], r.balance)));
+    const list = $('#voucher-list');
+
+    const show = () => {
+      list.innerHTML = table(
+        ['Code', 'Offer', 'Status'],
+        r.vouchers
+          .filter(
+            (v) =>
+              !+$('#voucher-filter select').value ||
+              v.status === ['', 'UNUSED', 'ON_HOLD', 'USED', 'EXPIRED'][+$('#voucher-filter select').value],
+          )
+          .map((v) => [esc(v.code), esc(v.name), esc(v.status).replaceAll('_', ' ')]),
+      );
+    };
+    changes.voucherStatus = show;
+    show();
+  } catch {
+    if (root.isConnected) root.innerHTML = '<p>Unable to load rewards.</p>' + btn('Retry', 'reloadRewards');
+  }
+}
+actions.reloadRewards = mountRewards;
+function redeem(o, balance) {
+  const d = modal(
+    'Redeem offer',
+    `<h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p><p>${o.cost} coins · Remaining balance ${balance - o.cost} coins</p>${btn('Confirm redemption', 'confirmRedeem', '', 'primary')}<p class="feedback" role="status"></p>`,
+  );
+  const b = $('[data-do=confirmRedeem]', d);
+  b.onclick = async () => {
+    if (b.disabled) return;
+    b.disabled = true;
+    try {
+      const r = await request('rewards.redeem', {
+        offerId: o.id,
+        version: o.version,
+        expectedCost: o.cost,
+        requestId: crypto.randomUUID(),
+      });
+      if (['OUT_OF_STOCK', 'INSUFFICIENT_COINS'].includes(r?.status)) {
+        $('.feedback', d).textContent = r.status === 'OUT_OF_STOCK' ? 'Out of stock.' : 'Not enough coins.';
+        mountRewards();
+        return;
+      }
+      if (r?.status !== 'REDEEMED' || !r.code) throw new Error();
+      document.dispatchEvent(new Event('rewardschange'));
+      document.dispatchEvent(new Event('ledgerchange'));
+      if (d.open) $('.body', d).innerHTML = '<h3>Voucher issued</h3><strong>' + esc(r.code) + '</strong>';
+    } catch {
+      $('.feedback', d).textContent = 'Redemption unconfirmed. Check My vouchers before trying again.';
+    }
+    mountRewards();
+  };
+}
+actions.startGame = async (i, button) => {
+  if (button.disabled) return;
+  button.disabled = true;
+  const d = button.closest('dialog'),
+    body = $('.body', d);
+  try {
+    const game = ['WHEEL', 'TRIVIA', 'CROSSWORD'][i];
+    const round = await request('games.start', { game });
+    if (!d.open) return;
+    if (round?.status === 'UNPUBLISHED') {
+      body.textContent = 'No published game is available yet.';
+      return;
+    }
+    if (round?.status === 'LIMIT_REACHED') {
+      body.textContent = 'No plays remaining today.';
+      return;
+    }
+    if (!round?.roundId || !Array.isArray(round.questions) || (!round.questions.length && game !== 'WHEEL'))
+      throw new Error();
+    const grid = game === 'CROSSWORD' ? crossword(round.questions) : null;
+    body.innerHTML =
+      '<form class="stack" method="post">' +
+      (game === 'WHEEL' ? prizeWheel(round.segments) : grid ? grid.html : quiz(round.questions)) +
+      '<button class="primary" type="submit">' +
+      (game === 'WHEEL' ? 'Draw a prize' : 'Submit answers') +
+      '</button><p class="feedback" role="status"></p></form>';
+    const f = $('form', d);
+    if (game === 'TRIVIA') mountQuiz(f);
+    if (grid) {
+      const cells = [...f.querySelectorAll('.word-board input')];
+      const neighbor = (node, x, y) => {
+        const [col, row] = node.name.slice(4).split('-').map(Number);
+        return f.elements.namedItem('cell' + (col + x) + '-' + (row + y));
+      };
+      for (const node of cells) {
+        node.onfocus = () => {
+          node.select();
+          grid.highlight(f, node.name.slice(4));
+        };
+        node.oninput = () => {
+          if (node.value)
+            (neighbor(node, 1, 0) || neighbor(node, 0, 1) || cells.find((c) => !c.value))?.focus();
+        };
+        node.onkeydown = (e) => {
+          const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+          if (dir) {
+            e.preventDefault();
+            neighbor(node, ...dir)?.focus();
+          }
+        };
+      }
+      cells[0]?.focus();
+    }
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const submit = $('[type=submit]', f);
+      if (submit.disabled) return;
+      submit.disabled = true;
+      try {
+        const result = await request('games.finish', {
+          roundId: round.roundId,
+          answers: grid ? grid.answers(f) : [...new FormData(f).values()],
+        });
+        if (result?.status === 'FINISHED') document.dispatchEvent(new Event('rewardschange'));
+        if (!d.open) return;
+        if (result?.status === 'EXPIRED') {
+          body.textContent = 'Time is up. This round has ended.';
+          return;
+        }
+        if (result?.status !== 'FINISHED' || !units(result.coins)) throw new Error();
+        const card = $(`[data-do=showGame][data-id="${i}"]`);
+        if (card && result.practiceAvailable) {
+          card.dataset.practice = 'true';
+          $('small', card).textContent = 'Practice · Played today';
+        }
+        if (
+          game === 'WHEEL' &&
+          round.segments[result.segmentIndex] &&
+          !matchMedia('(prefers-reduced-motion:reduce)').matches
+        ) {
+          const angle =
+            (round.segments.slice(0, result.segmentIndex).reduce((sum, s) => sum + s.basisPoints, 0) +
+              round.segments[result.segmentIndex].basisPoints / 2) *
+            0.036;
+          await $('.prize-disc', d).animate(
+            [{ transform: 'rotate(0deg)' }, { transform: 'rotate(' + (1440 - angle) + 'deg)' }],
+            { duration: 1650, easing: 'cubic-bezier(.16,.63,.12,1)', fill: 'forwards' },
+          ).finished;
+          if (!d.open) return;
+        }
+        body.innerHTML =
+          '<div class="arc-result">' +
+          icon('coins', 34) +
+          '<h3>' +
+          result.coins +
+          ' coins earned</h3><p>' +
+          esc(result.summary) +
+          '</p><a href="#/member/store">Browse rewards</a>' +
+          btn('Back to games', 'close', '', 'primary') +
+          '</div>';
+        paint();
+        $('button', body).focus();
+      } catch {
+        $('.feedback', f).textContent = 'Result unavailable. Check coin history.';
+      }
+    };
+  } catch {
+    body.textContent = 'Unable to start this game. Try again later.';
+  }
+};
+
+function quiz(questions) {
+  return (
+    `<div class="quiz-progress"><span aria-live="polite"></span><progress max="${questions.length}" value="1"></progress></div>` +
+    questions
+      .map((q, i) => {
+        if (!Array.isArray(q.choices) || q.choices.length < 2 || q.choices.length > 26) throw Error();
+        return `<fieldset class="quiz-step" ${i ? 'hidden' : ''}><legend tabindex="-1">${esc(q.prompt)}</legend>${q.choices.map((choice, n) => `<label><input required type="radio" name="q${i}" value="${n}"><b>${String.fromCharCode(65 + n)}</b><span>${esc(choice)}</span></label>`).join('')}</fieldset>`;
+      })
+      .join('') +
+    `<div class="quiz-controls"><button type="button" class="quiz-back">Back</button><button type="button" class="quiz-next primary">Next question</button></div>`
+  );
+}
+function mountQuiz(f) {
+  const steps = [...f.querySelectorAll('.quiz-step')],
+    back = $('.quiz-back', f),
+    next = $('.quiz-next', f),
+    submit = $('[type=submit]', f);
+  let at = 0;
+  function show(index) {
+    at = index;
+    steps.forEach((step, i) => (step.hidden = i !== at));
+    back.disabled = !at;
+    next.hidden = at === steps.length - 1;
+    submit.hidden = !next.hidden;
+    $('.quiz-controls', f).hidden = steps.length === 1;
+    $('.quiz-progress span', f).textContent = `Question ${at + 1} of ${steps.length}`;
+    $('progress', f).value = at + 1;
+    $('legend', steps[at]).focus();
+  }
+  back.onclick = () => show(at - 1);
+  next.onclick = () => {
+    if ($('input', steps[at]).reportValidity()) show(at + 1);
+  };
+  f.onkeydown = (e) => {
+    if (e.key === 'Enter' && e.target.type === 'radio' && !next.hidden) {
+      e.preventDefault();
+      next.click();
+    }
+  };
+  show(0);
+}
+function prizeWheel(segments) {
+  if (
+    !Array.isArray(segments) ||
+    !segments.length ||
+    segments.some((s) => !Number.isInteger(s.basisPoints) || s.basisPoints <= 0) ||
+    segments.reduce((sum, s) => sum + s.basisPoints, 0) !== 10000
+  )
+    throw new Error();
+  let start = 0;
+  const colors = segments.map((s, i) => {
+    const prev = start;
+    start += s.basisPoints;
+    const color = /^#[a-fA-F0-9]{6}$/.test(s.colorHex)
+      ? s.colorHex
+      : 'hsl(' + ((217 + i * 137) % 360) + ' 42% 42%)';
+    return color + ' ' + prev / 100 + '% ' + start / 100 + '%';
+  });
+  start = 0;
+  const labels = segments.map((s) => {
+    const angle = (start + s.basisPoints / 2) * 0.036;
+    start += s.basisPoints;
+    return s.basisPoints >= 600
+      ? `<span style="transform:rotate(${angle}deg)">${esc(s.coinReward)}</span>`
+      : '';
+  });
+  return `<div class="prize-frame"><div class="prize-disc" aria-hidden="true" style="background:conic-gradient(${colors.join(',')})">${labels.join('')}</div></div><details><summary>Prizes and odds</summary>${segments.map((s) => '<p>' + esc(s.label) + ' · ' + esc(s.coinReward) + ' coins · ' + s.basisPoints / 100 + '%</p>').join('')}</details>`;
+}
+function crossword(questions) {
+  const cells = new Map();
+  let columns = 0,
+    rows = 0;
+  const lines = questions.map((q, i) => {
+    if (
+      !['ACROSS', 'DOWN'].includes(q.direction) ||
+      ![q.row, q.column, q.length].every((n) => Number.isInteger(n) && n >= 0 && n <= 30) ||
+      !q.length
+    )
+      throw new Error();
+    const line = [];
+    for (let offset = 0; offset < q.length; offset++) {
+      const x = q.column + (q.direction === 'ACROSS' ? offset : 0);
+      const y = q.row + (q.direction === 'DOWN' ? offset : 0);
+      const key = x + '-' + y;
+      columns = Math.max(columns, x + 1);
+      rows = Math.max(rows, y + 1);
+      if (!cells.has(key)) cells.set(key, { x, y, numbers: [] });
+      if (offset === 0) cells.get(key).numbers.push(i + 1);
+      line.push(key);
+    }
+    return line;
+  });
+  const html = `<div class="word-scroll"><div class="word-board" style="grid-template-columns:repeat(${columns},var(--cell));grid-template-rows:repeat(${rows},var(--cell))">${[...cells].map(([id, c]) => `<label style="grid-column:${c.x + 1};grid-row:${c.y + 1}"><small>${c.numbers.join('/')}</small><input required maxlength="1" autocomplete="off" aria-label="Row ${c.y + 1}, column ${c.x + 1}" name="cell${id}"></label>`).join('')}</div></div><ol>${questions.map((q) => '<li>' + (q.direction === 'DOWN' ? 'Down' : 'Across') + ' · ' + esc(q.prompt) + ' (' + q.length + ')</li>').join('')}</ol>`;
+  return {
+    html,
+    highlight(f, key) {
+      f.querySelectorAll('.word-board label').forEach((label) => {
+        const id = $('input', label).name.slice(4);
+        label.classList.toggle(
+          'related',
+          lines.some((line) => line.includes(key) && line.includes(id)),
+        );
+      });
+      f.querySelectorAll('ol li').forEach((li, i) => li.classList.toggle('related', lines[i].includes(key)));
+    },
+    answers: (f) =>
+      lines.map((line) =>
+        line
+          .map((key) => f.elements['cell' + key].value)
+          .join('')
+          .toUpperCase(),
+      ),
+  };
+}
+export async function mountAchievements() {
+  const root = $('.page-achievements');
+  if (!root) return;
+  try {
+    const rows = await request('rewards.progress', {});
+    if (!root.isConnected) return;
+    for (const item of root.querySelectorAll('.milestone')) {
+      const r = rows.find(
+        (row) => row.branch === item.dataset.branch && row.tier === item.querySelector('b').textContent,
+      );
+      if (r && units(r.count) && units(r.target) && r.target > 0) {
+        const meter = $('progress', item);
+        meter.max = r.target;
+        meter.value = Math.min(r.target, r.count);
+        if (units(r.rewardCoins)) {
+          const note = $('small', item);
+          note.hidden = false;
+          note.textContent =
+            r.rewardCoins + ' coins' + (units(r.bonus) ? ' · +' + r.bonus + ' daily game bonus' : '');
+        }
+        $('span', item).textContent = r.count + ' / ' + r.target + (r.earned ? ' · Earned' : '');
+      }
+    }
+  } catch {
+    if (root.isConnected)
+      root.querySelectorAll('.milestone span').forEach((el) => (el.textContent = 'Unavailable'));
+  }
+}

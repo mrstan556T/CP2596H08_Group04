@@ -1,0 +1,11 @@
+{
+  "name": "concordia-ui-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node tests/deployment.cjs && node tests/guards.cjs && node tests/browser.cjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.0"
+  }
+}

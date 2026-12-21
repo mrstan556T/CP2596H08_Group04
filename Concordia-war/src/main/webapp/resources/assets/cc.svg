@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 56" fill="none" stroke-width="10.5" stroke-linecap="round">
+<title>Concordia</title>
+<defs>
+<path id="c" d="M43 13A21.5 21.5 0 1 0 43 43"/>
+<path id="second" d="M72 13A21.5 21.5 0 1 0 72 43"/>
+<mask id="weave"><rect width="80" height="56" fill="white"/><path d="M35 28A21.5 21.5 0 0 0 57 49.5" stroke="black" stroke-width="16"/></mask>
+<mask id="over"><rect width="80" height="56" fill="white"/><path d="M43 13A21.5 21.5 0 0 0 27.6 6.5" stroke="black" stroke-width="16"/></mask>
+</defs>
+<use href="#c" stroke="#235bf6" mask="url(#weave)"/>
+<use href="#second" stroke="#FF673B" mask="url(#over)"/>
+</svg>

@@ -1,0 +1,333 @@
+/* Shared across the site, including dialogs mounted outside main. */
+body:is(.community, .staff) {
+  --sea: var(--tone);
+  --tint: var(--ambient);
+  --surface: color-mix(in srgb, var(--ambient) 23%, white);
+  --line: color-mix(in srgb, var(--tone) 12%, #fafafa);
+  --panel-radius: 18px;
+  --control-radius: 12px;
+  --space: clamp(18px, 2vw, 28px);
+}
+body.staff,
+body.community:not([data-page='discover']) {
+  background: var(--surface);
+}
+.staff #bar,
+.community #bar {
+  border-bottom: 1px solid var(--line);
+}
+body.staff #bar .tools button.primary,
+body #bar .register-link {
+  background: var(--tone);
+  color: white;
+  border-radius: 32px;
+}
+body #bar .tools button.primary:hover,
+body #bar .register-link:hover {
+  background: var(--ink);
+}
+.staff .identity svg,
+.staff .workspace nav a.current svg {
+  color: var(--tone);
+}
+.staff .workspace aside,
+.staff .rail-brand a,
+.staff .identity,
+.staff .workspace nav a {
+  color: var(--ink);
+}
+.staff .workspace nav h2 {
+  color: var(--muted);
+}
+.staff .rail-brand strong {
+  letter-spacing: -0.055em;
+  font-size: 22px;
+  font-weight: 700;
+}
+.staff .workspace .content,
+.member-page .member-body.stack {
+  gap: var(--space);
+}
+.member-page {
+  padding-top: 36px;
+}
+.member-page > .page-heading {
+  padding: 20px 12px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  gap: 18px;
+  min-width: 0;
+  align-items: stretch;
+}
+.member-page > .page-heading > strong {
+  font-size: 20px;
+  margin: 0 12px;
+  letter-spacing: -0.04em;
+}
+.member-page > .page-heading nav {
+  background: none;
+  padding: 0;
+  width: 100%;
+  min-width: 0;
+}
+.staff .workspace nav a,
+.member-page > .page-heading nav a {
+  font-size: 14px;
+  letter-spacing: -0.015em;
+  font-weight: 500;
+  min-height: 46px;
+  gap: 12px;
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: var(--ink);
+}
+.member-page > .page-heading nav a svg:first-child {
+  margin: 0;
+  opacity: 1;
+  display: block;
+  width: 19px;
+  height: 19px;
+}
+.staff .workspace nav a.current,
+body.community .member-page > .page-heading nav a[aria-current] {
+  color: var(--tone);
+  background: var(--ambient);
+  font-weight: 600;
+}
+.staff .workspace nav a:not(.current):hover,
+body.community .member-page > .page-heading nav a:hover:not([aria-current]) {
+  background: var(--surface);
+  color: var(--tone);
+}
+/* Compact seasonal panorama on every internal route. */
+.desk-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: clamp(22px, 2.4vw, 38px);
+  min-height: clamp(132px, 11vw, 175px);
+  border-radius: var(--panel-radius);
+  grid-column: 1/-1;
+  color: white;
+  background:
+    linear-gradient(
+      100deg,
+      var(--wash) 2%,
+      color-mix(in srgb, var(--wash) 85%, transparent) 44%,
+      #10102125 95%
+    ),
+    var(--scene) center 54% / cover,
+    var(--wash);
+}
+.desk-title > div:first-child {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+.desk-title h1 {
+  color: inherit;
+  font-size: clamp(28px, 2.65vw, 42px);
+  letter-spacing: -0.05em;
+  line-height: 1.15;
+  text-wrap: balance;
+}
+.desk-title p {
+  font-size: 14px;
+  line-height: 1.55;
+  max-width: 49ch;
+  color: #fffffff2;
+  margin-top: 8px;
+  text-shadow: 0 1px 6px #10102099;
+}
+.desk-title .row {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.desk-title .row :is(button, a) {
+  padding: 11px 16px;
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 0;
+  border-radius: var(--control-radius);
+  background: white;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 500;
+}
+.desk-title .row :is(button, a):hover {
+  background: var(--ambient);
+  color: var(--tone);
+}
+
+.page-profile .member-body .panel:only-of-type form {
+  max-width: 620px;
+}
+.staff .workspace .panel,
+.member-page .panel,
+.member-page .calendar,
+.member-page .earn-card,
+.member-page .join-rewards,
+.member-page .cover-tools {
+  border-radius: var(--panel-radius);
+  background: white;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 4px #28132e03;
+}
+:is(.member-page, .workspace) .panel > h3 {
+  font-size: 19px;
+  letter-spacing: -0.035em;
+}
+:is(.member-page, .workspace) .panel .panel {
+  box-shadow: none;
+}
+:is(.member-page, .workspace, dialog)
+  :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, textarea) {
+  border-radius: var(--control-radius);
+}
+body :is(.member-page, .workspace, dialog) button.primary {
+  background: var(--tone);
+  color: white;
+  border-radius: var(--control-radius);
+  border-color: transparent;
+}
+body :is(.member-page, .workspace, dialog) button.primary:hover:not(:disabled) {
+  background: var(--ink);
+  color: white;
+}
+body .member-page .claim-today button:disabled {
+  background: var(--ambient);
+  color: var(--tone);
+}
+.member-page .earn-card .claim-today {
+  border-color: var(--line);
+}
+.member-page .earn-card strong,
+.member-page .earn-card a,
+.member-page .access-needed > svg {
+  color: var(--tone);
+}
+.member-page :is(.claim-today, .join-rewards, .access-needed) p {
+  color: var(--muted);
+  max-width: 52ch;
+}
+.member-page .access-needed {
+  grid-column: 1/-1;
+  align-items: start;
+  padding: clamp(24px, 3vw, 44px);
+}
+.member-page .access-needed h2 {
+  font-size: 22px;
+}
+.member-page .access-needed p {
+  margin: 0;
+}
+.access-needed .row {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.access-needed .row a {
+  margin: 0;
+  font-size: 14px;
+  color: var(--tone);
+  font-weight: 500;
+}
+.member-page .calendar .date-grid button[aria-pressed='true'] {
+  background: var(--tone);
+  color: white;
+}
+.member-page .calendar .date-grid button:hover:not([aria-pressed='true']) {
+  background: var(--ambient);
+  color: var(--tone);
+}
+.calendar .date-key b,
+.calendar .date-grid small {
+  background: var(--ambient);
+  color: var(--tone);
+}
+.member-page .cover-tools {
+  background: var(--wash);
+  color: white;
+}
+.staff tr:hover td {
+  background: var(--surface);
+}
+.staff .queue-tabs button[aria-pressed='true'] {
+  background: var(--tone);
+  color: white;
+}
+@media (max-width: 1050px) {
+  .member-page > .page-heading {
+    padding: 0;
+    border: none;
+    background: none;
+    margin: 0;
+  }
+  .member-page > .page-heading > strong {
+    display: none;
+  }
+  .member-page > .page-heading nav {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    gap: 6px;
+  }
+  .member-page > .page-heading nav a {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 760px) {
+  .member-page {
+    padding-top: 18px;
+  }
+  .member-page > .page-heading nav a {
+    gap: 6px;
+    font-size: 13px;
+    padding: 10px;
+    min-height: 40px;
+  }
+  .desk-title {
+    gap: 14px;
+    background-image: linear-gradient(95deg, var(--wash), #14121e73), var(--scene);
+  }
+  .desk-title p {
+    font-size: 13px;
+  }
+  .desk-title .row :is(button, a) {
+    font-size: 13px;
+    padding: 10px 12px;
+  }
+}
+@media (max-width: 500px) {
+  .member-page > .page-heading nav a svg:first-child {
+    display: none;
+  }
+  .member-page > .page-heading nav {
+    gap: 2px;
+  }
+  .member-page > .page-heading nav a {
+    padding-inline: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.page-heading, .workspace aside) nav a {
+    transition:
+      background 0.16s,
+      color 0.16s;
+  }
+  .desk-title {
+    animation: desk-enter 0.26s var(--ease) both;
+  }
+  @keyframes desk-enter {
+    from {
+      opacity: 0.6;
+      transform: translateY(4px);
+    }
+  }
+}

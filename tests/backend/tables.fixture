@@ -1,0 +1,613 @@
+CREATE TABLE [dbo].[Users] (
+    [UserID]                  INT            IDENTITY(1,1) NOT NULL,
+    [Username]                VARCHAR(50)    NOT NULL,
+    [Email]                   VARCHAR(100)   NOT NULL,
+    [PasswordHash]            VARCHAR(255)   NOT NULL,
+    [FullName]                NVARCHAR(100)  NOT NULL,
+    [Phone]                   VARCHAR(20)    NULL,
+    [AvatarUrl]               NVARCHAR(300)  NULL,
+    [Role]                    VARCHAR(20)    NOT NULL CONSTRAINT [DF_Users_Role] DEFAULT ('MEMBER'),
+    [WalletAvailable]         DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Users_WalletAvailable] DEFAULT (0.00),
+    [WalletEscrow]            DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Users_WalletEscrow] DEFAULT (0.00),
+    [WalletPendingPayout]     DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Users_WalletPendingPayout] DEFAULT (0.00),
+    [CoinBalance]             INT            NOT NULL CONSTRAINT [DF_Users_CoinBalance] DEFAULT (0),
+    [AccountStatus]           VARCHAR(24)    NOT NULL,
+    [FlagReason]              NVARCHAR(300)  NULL,
+    [CreatedAt]               DATETIME2      NOT NULL CONSTRAINT [DF_Users_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [EmailVerifiedAt]         DATETIME2      NULL,
+    [Withdrawable]            DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Users_Withdrawable] DEFAULT (0),
+    [CoinDebt]                INT            NOT NULL CONSTRAINT [DF_Users_CoinDebt] DEFAULT (0),
+    [ClosureRequestedAt]      DATETIME2      NULL,
+    [HostVerifiedAt]          DATETIME2      NULL,
+    [WithdrawalBlocked]       BIT            NOT NULL CONSTRAINT [DF_Users_WithdrawalBlocked] DEFAULT (0),
+    [HostVerificationStatus]  VARCHAR(12)    NOT NULL CONSTRAINT [DF_Users_HostVerificationStatus] DEFAULT ('NONE'),
+
+    CONSTRAINT [PK_Users] PRIMARY KEY CLUSTERED ([UserID]),
+    CONSTRAINT [UQ_Users_Username] UNIQUE ([Username]),
+    CONSTRAINT [UQ_Users_Email] UNIQUE ([Email]),
+
+    CONSTRAINT [CK_Users_Role] CHECK ([Role] IN ('PLATFORM_MANAGEMENT','MODERATOR','MEMBER')),
+    CONSTRAINT [CK_Users_WalletAvailable] CHECK ([WalletAvailable] >= 0),
+    CONSTRAINT [CK_Users_WalletEscrow] CHECK ([WalletEscrow] >= 0),
+    CONSTRAINT [CK_Users_WalletPendingPayout] CHECK ([WalletPendingPayout] >= 0),
+    CONSTRAINT [CK_Users_CoinBalance] CHECK ([CoinBalance] >= 0),
+    CONSTRAINT [CK_Users_AccountStatus] CHECK ([AccountStatus] IN ('PENDING','ACTIVE','RESTRICTED','LOCKED','CLOSED')),
+    CONSTRAINT [CK_Users_Withdrawable] CHECK ([Withdrawable] BETWEEN 0 AND [WalletAvailable]),
+    CONSTRAINT [CK_Users_CoinDebt] CHECK ([CoinDebt] >= 0),
+    CONSTRAINT [CK_Users_HostVerificationStatus] CHECK ([HostVerificationStatus] IN ('NONE','PENDING','VERIFIED','REJECTED','REVOKED'))
+);
+CREATE TABLE [dbo].[AuthChallenges] (
+    [ChallengeID]  INT            IDENTITY(1,1) NOT NULL,
+    [UserID]       INT            NOT NULL,
+    [Purpose]      VARCHAR(50)    NOT NULL,
+    [CodeHash]     VARBINARY(64)  NOT NULL,
+    [ContextHash]  VARBINARY(64)  NOT NULL,
+    [Attempts]     INT            NOT NULL CONSTRAINT [DF_AuthChallenges_Attempts] DEFAULT (0),
+    [ExpiresAt]    DATETIME2      NOT NULL,
+    [ConsumedAt]   DATETIME2      NULL,
+
+    CONSTRAINT [PK_AuthChallenges] PRIMARY KEY CLUSTERED ([ChallengeID]),
+
+    CONSTRAINT [FK_AuthChallenges_UserID]
+        FOREIGN KEY ([UserID]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_AuthChallenges_Attempts] CHECK ([Attempts] >= 0)
+);
+CREATE TABLE [dbo].[AuditLogs] (
+    [LogID]         INT            IDENTITY(1,1) NOT NULL,
+    [ActorID]       INT            NULL,
+    [ActionType]    VARCHAR(50)    NOT NULL,
+    [TargetEntity]  VARCHAR(50)    NOT NULL,
+    [TargetID]      INT            NULL,
+    [Details]       NVARCHAR(MAX)  NULL,
+    [CreatedAt]     DATETIME       NOT NULL CONSTRAINT [DF_AuditLogs_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+
+    CONSTRAINT [PK_AuditLogs] PRIMARY KEY CLUSTERED ([LogID]),
+
+    CONSTRAINT [FK_AuditLogs_ActorID]
+        FOREIGN KEY ([ActorID]) REFERENCES [dbo].[Users] ([UserID])
+);
+CREATE TABLE [dbo].[PolicyVersions] (
+    [VersionID]    INT            IDENTITY(1,1) NOT NULL,
+    [ApprovedBy]   INT            NOT NULL,
+    [TermsJson]    NVARCHAR(MAX)  NOT NULL,
+    [CreatedAt]    DATETIME2      NOT NULL,
+    [EffectiveAt]  DATETIME2      NOT NULL,
+
+    CONSTRAINT [PK_PolicyVersions] PRIMARY KEY CLUSTERED ([VersionID]),
+    CONSTRAINT [UQ_PolicyVersions_EffectiveAt] UNIQUE ([EffectiveAt]),
+
+    CONSTRAINT [FK_PolicyVersions_ApprovedBy]
+        FOREIGN KEY ([ApprovedBy]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_PolicyVersions_TermsJson] CHECK (ISJSON([TermsJson]) = 1)
+);
+CREATE TABLE [dbo].[EventCategories] (
+    [CategoryID]    INT            IDENTITY(1,1) NOT NULL,
+    [CategoryName]  NVARCHAR(80)   NOT NULL,
+    [Description]   NVARCHAR(255)  NULL,
+    [IsActive]      BIT            NOT NULL CONSTRAINT [DF_EventCategories_IsActive] DEFAULT (1),
+
+    CONSTRAINT [PK_EventCategories] PRIMARY KEY CLUSTERED ([CategoryID]),
+    CONSTRAINT [UQ_EventCategories_CategoryName] UNIQUE ([CategoryName])
+);
+CREATE TABLE [dbo].[Achievements] (
+    [AchievementID]      INT            IDENTITY(1,1) NOT NULL,
+    [CreatedBy]          INT            NULL,
+    [Code]               VARCHAR(50)    NOT NULL,
+    [Name]               NVARCHAR(100)  NOT NULL,
+    [Description]        NVARCHAR(300)  NOT NULL,
+    [Tier]               VARCHAR(20)    NOT NULL,
+    [BranchType]         VARCHAR(20)    NOT NULL,
+    [CriteriaThreshold]  INT            NOT NULL,
+    [RewardCoins]        INT            NOT NULL CONSTRAINT [DF_Achievements_RewardCoins] DEFAULT (0),
+    [BadgeIconUrl]       NVARCHAR(300)  NULL,
+    [IsActive]           BIT            NOT NULL CONSTRAINT [DF_Achievements_IsActive] DEFAULT (1),
+    [DailyBonus]         INT            NOT NULL,
+
+    CONSTRAINT [PK_Achievements] PRIMARY KEY CLUSTERED ([AchievementID]),
+    CONSTRAINT [UQ_Achievements_BranchType_Tier] UNIQUE ([BranchType], [Tier]),
+    CONSTRAINT [UQ_Achievements_Code] UNIQUE ([Code]),
+
+    CONSTRAINT [FK_Achievements_CreatedBy]
+        FOREIGN KEY ([CreatedBy]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_Achievements_Tier] CHECK ([Tier] IN ('BRONZE','SILVER','GOLD','DIAMOND')),
+    CONSTRAINT [CK_Achievements_BranchType] CHECK ([BranchType] IN ('FREE_EVENT','PAID_EVENT')),
+    CONSTRAINT [CK_Achievements_CriteriaThreshold] CHECK ([CriteriaThreshold] > 0),
+    CONSTRAINT [CK_Achievements_RewardCoins] CHECK ([RewardCoins] >= 0),
+    CONSTRAINT [CK_Achievements_DailyBonus] CHECK ([DailyBonus] >= 0)
+);
+CREATE TABLE [dbo].[RewardItems] (
+    [RewardItemID]   INT            IDENTITY(1,1) NOT NULL,
+    [CreatedBy]      INT            NULL,
+    [Name]           NVARCHAR(120)  NOT NULL,
+    [VoucherType]    VARCHAR(25)    NOT NULL,
+    [DiscountValue]  DECIMAL(18,2)  NOT NULL,
+    [MinOrderValue]  DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_RewardItems_MinOrderValue] DEFAULT (0.00),
+    [CoinCost]       INT            NOT NULL,
+    [StockQuantity]  INT            NOT NULL,
+    [IsActive]       BIT            NOT NULL CONSTRAINT [DF_RewardItems_IsActive] DEFAULT (1),
+    [ExpiresAt]      DATETIME2      NOT NULL,
+    [MaxDiscount]    DECIMAL(18,2)  NOT NULL,
+    [Budget]         DECIMAL(18,2)  NOT NULL,
+    [PerUserLimit]   INT            NOT NULL,
+    [ValidFrom]      DATETIME2      NOT NULL,
+
+    CONSTRAINT [PK_RewardItems] PRIMARY KEY CLUSTERED ([RewardItemID]),
+
+    CONSTRAINT [FK_RewardItems_CreatedBy]
+        FOREIGN KEY ([CreatedBy]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_RewardItems_VoucherType] CHECK ([VoucherType] IN ('TICKET_DISCOUNT','COMMISSION_DISCOUNT')),
+    CONSTRAINT [CK_RewardItems_DiscountValue] CHECK ([DiscountValue] > 0),
+    CONSTRAINT [CK_RewardItems_MinOrderValue] CHECK ([MinOrderValue] >= 0),
+    CONSTRAINT [CK_RewardItems_CoinCost] CHECK ([CoinCost] > 0),
+    CONSTRAINT [CK_RewardItems_StockQuantity] CHECK ([StockQuantity] >= 0),
+    CONSTRAINT [CK_RewardItems_MaxDiscount] CHECK ([MaxDiscount] > 0),
+    CONSTRAINT [CK_RewardItems_Budget] CHECK ([Budget] >= 0),
+    CONSTRAINT [CK_RewardItems_PerUserLimit] CHECK ([PerUserLimit] > 0),
+    CONSTRAINT [CK_RewardItems_Dates] CHECK ([ExpiresAt] > [ValidFrom])
+);
+CREATE TABLE [dbo].[UserVouchers] (
+    [UserVoucherID]  INT            IDENTITY(1,1) NOT NULL,
+    [UserID]         INT            NOT NULL,
+    [RewardItemID]   INT            NOT NULL,
+    [VoucherCode]    VARCHAR(40)    NOT NULL,
+    [Status]         VARCHAR(20)    NOT NULL CONSTRAINT [DF_UserVouchers_Status] DEFAULT ('UNUSED'),
+    [RedeemedAt]     DATETIME2      NOT NULL CONSTRAINT [DF_UserVouchers_RedeemedAt] DEFAULT (SYSUTCDATETIME()),
+    [UsedAt]         DATETIME2      NULL,
+    [ExpiresAt]      DATETIME2      NOT NULL,
+    [ValueAtIssue]   DECIMAL(18,2)  NOT NULL,
+    [AllocatedUSD]   DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_UserVouchers_AllocatedUSD] DEFAULT (0),
+
+    CONSTRAINT [PK_UserVouchers] PRIMARY KEY CLUSTERED ([UserVoucherID]),
+    CONSTRAINT [UQ_UserVouchers_VoucherCode] UNIQUE ([VoucherCode]),
+
+    CONSTRAINT [FK_UserVouchers_UserID]
+        FOREIGN KEY ([UserID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_UserVouchers_RewardItemID]
+        FOREIGN KEY ([RewardItemID]) REFERENCES [dbo].[RewardItems] ([RewardItemID]),
+
+    CONSTRAINT [CK_UserVouchers_Status] CHECK ([Status] IN ('UNUSED','RESERVED','USED','EXPIRED')),
+    CONSTRAINT [CK_UserVouchers_ValueAtIssue] CHECK ([ValueAtIssue] > 0),
+    CONSTRAINT [CK_UserVouchers_AllocatedUSD] CHECK ([AllocatedUSD] >= 0)
+);
+CREATE TABLE [dbo].[Events] (
+    [EventID]               INT            IDENTITY(1,1) NOT NULL,
+    [HostID]                INT            NOT NULL,
+    [CategoryID]            INT            NOT NULL,
+    [ModeratedBy]           INT            NULL,
+    [Title]                 NVARCHAR(150)  NOT NULL,
+    [Description]           NVARCHAR(MAX)  NOT NULL,
+    [BannerUrl]             NVARCHAR(300)  NULL,
+    [Venue]                 NVARCHAR(200)  NOT NULL,
+    [HideVenue]             BIT            NOT NULL CONSTRAINT [DF_Events_HideVenue] DEFAULT (0),
+    [StartDate]             DATETIME2      NOT NULL,
+    [EndDate]               DATETIME2      NOT NULL,
+    [MaxCapacity]           INT            NOT NULL,
+    [PricingType]           VARCHAR(10)    NOT NULL,
+    [TicketPrice]           DECIMAL(18,2)  NOT NULL,
+    [AppliedHostVoucherID]  INT            NULL,
+    [BaseRate]              DECIMAL(5,2)   NOT NULL,
+    [ReviewStatus]          VARCHAR(24)    NOT NULL,
+    [ModerationNote]        NVARCHAR(500)  NULL,
+    [ClaimDeadline]         DATETIME2      NULL,
+    [CreatedAt]             DATETIME2      NOT NULL CONSTRAINT [DF_Events_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [SalesOpenAt]           DATETIME2      NOT NULL,
+    [SalesCloseAt]          DATETIME2      NOT NULL,
+    [CompletedAt]           DATETIME2      NULL,
+    [VersionID]             INT            NULL,
+    [SalesPaused]           BIT            NOT NULL CONSTRAINT [DF_Events_SalesPaused] DEFAULT (0),
+    [CheckInOpensAt]        DATETIME2      NOT NULL,
+    [CheckInClosesAt]       DATETIME2      NOT NULL,
+    [Lifecycle]             VARCHAR(24)    NOT NULL,
+    [TimeZoneID]            VARCHAR(64)    NOT NULL,
+    [ResumeBy]              DATETIME2      NULL,
+    [PendingEdit]           NVARCHAR(MAX)  NULL,
+    [RiskHold]              BIT            NOT NULL CONSTRAINT [DF_Events_RiskHold] DEFAULT (0),
+    [AdmissionPaused]       BIT            NOT NULL CONSTRAINT [DF_Events_AdmissionPaused] DEFAULT (0),
+    [IsSuspended]           BIT            NOT NULL CONSTRAINT [DF_Events_IsSuspended] DEFAULT (0),
+    [RevisionNo]            INT            NOT NULL CONSTRAINT [DF_Events_RevisionNo] DEFAULT (1),
+
+    CONSTRAINT [PK_Events] PRIMARY KEY CLUSTERED ([EventID]),
+
+    CONSTRAINT [FK_Events_HostID]
+        FOREIGN KEY ([HostID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Events_CategoryID]
+        FOREIGN KEY ([CategoryID]) REFERENCES [dbo].[EventCategories] ([CategoryID]),
+    CONSTRAINT [FK_Events_ModeratedBy]
+        FOREIGN KEY ([ModeratedBy]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Events_AppliedHostVoucherID]
+        FOREIGN KEY ([AppliedHostVoucherID]) REFERENCES [dbo].[UserVouchers] ([UserVoucherID]),
+    CONSTRAINT [FK_Events_VersionID]
+        FOREIGN KEY ([VersionID]) REFERENCES [dbo].[PolicyVersions] ([VersionID]),
+
+    CONSTRAINT [CK_Events_EndDate] CHECK ([EndDate] > [StartDate]),
+    CONSTRAINT [CK_Events_MaxCapacity] CHECK ([MaxCapacity] > 0),
+    CONSTRAINT [CK_Events_PricingType] CHECK ([PricingType] IN ('FREE','PAID')),
+    CONSTRAINT [CK_Events_TicketPrice] CHECK (([PricingType] = 'FREE' AND [TicketPrice] = 0) OR ([PricingType] = 'PAID' AND [TicketPrice] > 0)),
+    CONSTRAINT [CK_Events_BaseRate] CHECK ([BaseRate] BETWEEN 0 AND 100),
+    CONSTRAINT [CK_Events_ReviewStatus] CHECK ([ReviewStatus] IN ('DRAFT','PENDING','REVISION','APPROVED','REJECTED')),
+    CONSTRAINT [CK_Events_SalesCloseAt] CHECK ([SalesOpenAt] < [SalesCloseAt] AND [SalesCloseAt] <= [StartDate]),
+    CONSTRAINT [CK_Events_CheckInClosesAt] CHECK ([CheckInOpensAt] < [CheckInClosesAt] AND [CheckInClosesAt] <= [EndDate]),
+    CONSTRAINT [CK_Events_Lifecycle] CHECK ([Lifecycle] IN ('UPCOMING','ONGOING','POSTPONED','COMPLETED','CANCELLED')),
+    CONSTRAINT [CK_Events_PendingEdit] CHECK (ISJSON([PendingEdit]) = 1),
+    CONSTRAINT [CK_Events_RevisionNo] CHECK ([RevisionNo] > 0),
+    CONSTRAINT [CK_Events_Completion] CHECK ([CompletedAt] IS NULL OR [CompletedAt] >= [EndDate]),
+    CONSTRAINT [CK_Events_Protection] CHECK ([ClaimDeadline] IS NULL OR ([CompletedAt] IS NOT NULL AND [ClaimDeadline] >= [CompletedAt]))
+);
+CREATE UNIQUE INDEX [UX_Events_HostVoucher] ON [dbo].[Events] ([AppliedHostVoucherID])
+    WHERE [AppliedHostVoucherID] IS NOT NULL;
+CREATE INDEX [IX_Events_Discovery] ON [dbo].[Events] ([ReviewStatus], [Lifecycle], [StartDate]);
+CREATE INDEX [IX_Events_Host] ON [dbo].[Events] ([HostID], [StartDate]);
+CREATE TABLE [dbo].[EventStaff] (
+    [GrantID]    INT        IDENTITY(1,1) NOT NULL,
+    [EventID]    INT        NOT NULL,
+    [HelperID]   INT        NOT NULL,
+    [ExpiresAt]  DATETIME2  NOT NULL,
+    [RevokedAt]  DATETIME2  NULL,
+
+    CONSTRAINT [PK_EventStaff] PRIMARY KEY CLUSTERED ([GrantID]),
+    CONSTRAINT [UQ_EventStaff_EventID_HelperID] UNIQUE ([EventID], [HelperID]),
+
+    CONSTRAINT [FK_EventStaff_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+    CONSTRAINT [FK_EventStaff_HelperID]
+        FOREIGN KEY ([HelperID]) REFERENCES [dbo].[Users] ([UserID])
+);
+CREATE TABLE [dbo].[FavoriteEvents] (
+    [FavoriteID]         INT            IDENTITY(1,1) NOT NULL,
+    [UserID]             INT            NOT NULL,
+    [EventID]            INT            NOT NULL,
+    [CollectionTag]      NVARCHAR(60)   NOT NULL CONSTRAINT [DF_FavoriteEvents_CollectionTag] DEFAULT (N'General'),
+    [NotifyBeforeStart]  BIT            NOT NULL CONSTRAINT [DF_FavoriteEvents_NotifyBeforeStart] DEFAULT (1),
+    [NotifyLowSeats]     BIT            NOT NULL CONSTRAINT [DF_FavoriteEvents_NotifyLowSeats] DEFAULT (1),
+    [CreatedAt]          DATETIME       NOT NULL CONSTRAINT [DF_FavoriteEvents_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [PrivateNote]        NVARCHAR(500)  NULL,
+    [NotifyReopened]     BIT            NOT NULL CONSTRAINT [DF_FavoriteEvents_NotifyReopened] DEFAULT (0),
+    [RemovedAt]          DATETIME2      NULL,
+
+    CONSTRAINT [PK_FavoriteEvents] PRIMARY KEY CLUSTERED ([FavoriteID]),
+    CONSTRAINT [UQ_FavoriteEvents_UserID_EventID] UNIQUE ([UserID], [EventID]),
+
+    CONSTRAINT [FK_FavoriteEvents_UserID]
+        FOREIGN KEY ([UserID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_FavoriteEvents_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID])
+);
+CREATE TABLE [dbo].[Bookings] (
+    [BookingID]        INT               IDENTITY(1,1) NOT NULL,
+    [EventID]          INT               NOT NULL,
+    [BuyerID]          INT               NOT NULL,
+    [RequestKey]       UNIQUEIDENTIFIER  NOT NULL,
+    [TotalPaid]        DECIMAL(18,2)     NOT NULL,
+    [CreatedAt]        DATETIME2         NOT NULL,
+    [Status]           VARCHAR(24)       NOT NULL,
+    [InviteUntil]      DATETIME2         NULL,
+    [VersionID]        INT               NULL,
+    [EventRevisionNo]  INT               NOT NULL,
+
+    CONSTRAINT [PK_Bookings] PRIMARY KEY CLUSTERED ([BookingID]),
+    CONSTRAINT [UQ_Bookings_BookingID_EventID] UNIQUE ([BookingID], [EventID]),
+    CONSTRAINT [UQ_Bookings_RequestKey] UNIQUE ([RequestKey]),
+
+    CONSTRAINT [FK_Bookings_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+    CONSTRAINT [FK_Bookings_BuyerID]
+        FOREIGN KEY ([BuyerID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Bookings_VersionID]
+        FOREIGN KEY ([VersionID]) REFERENCES [dbo].[PolicyVersions] ([VersionID]),
+
+    CONSTRAINT [CK_Bookings_TotalPaid] CHECK ([TotalPaid] >= 0),
+    CONSTRAINT [CK_Bookings_Status] CHECK ([Status] IN ('INVITING','READY','CONFIRMED','VOID')),
+    CONSTRAINT [CK_Bookings_EventRevisionNo] CHECK ([EventRevisionNo] > 0)
+);
+CREATE INDEX [IX_Bookings_Buyer] ON [dbo].[Bookings] ([BuyerID], [CreatedAt]);
+CREATE TABLE [dbo].[Tickets] (
+    [TicketID]           INT            IDENTITY(1,1) NOT NULL,
+    [EventID]            INT            NOT NULL,
+    [AttendeeID]         INT            NOT NULL,
+    [QRCode]             VARCHAR(64)    NULL,
+    [AppliedVoucherID]   INT            NULL,
+    [OriginalPrice]      DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_OriginalPrice] DEFAULT (0.00),
+    [PlatformSubsidy]    DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_PlatformSubsidy] DEFAULT (0.00),
+    [ActualPaid]         DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_ActualPaid] DEFAULT (0.00),
+    [PlatformFee]        DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_PlatformFee] DEFAULT (0.00),
+    [HostNet]            DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_HostNet] DEFAULT (0.00),
+    [AdmissionStatus]    VARCHAR(24)    NOT NULL,
+    [CheckedInAt]        DATETIME2      NULL,
+    [CreatedAt]          DATETIME2      NOT NULL CONSTRAINT [DF_Tickets_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [BookingID]          INT            NOT NULL,
+    [RefundAmount]       DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_RefundAmount] DEFAULT (0),
+    [CheckedBy]          INT            NULL,
+    [RevokedAt]          DATETIME2      NULL,
+    [HostRelief]         DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_HostRelief] DEFAULT (0),
+    [EarningsUsed]       DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_EarningsUsed] DEFAULT (0),
+    [ReleasedNet]        DECIMAL(18,2)  NOT NULL CONSTRAINT [DF_Tickets_ReleasedNet] DEFAULT (0),
+    [ChangeRefundUntil]  DATETIME2      NULL,
+
+    CONSTRAINT [PK_Tickets] PRIMARY KEY CLUSTERED ([TicketID]),
+    CONSTRAINT [UQ_Tickets_TicketID_EventID] UNIQUE ([TicketID], [EventID]),
+    CONSTRAINT [UQ_Tickets_TicketID_EventID_AttendeeID] UNIQUE ([TicketID], [EventID], [AttendeeID]),
+
+    CONSTRAINT [FK_Tickets_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+    CONSTRAINT [FK_Tickets_AttendeeID]
+        FOREIGN KEY ([AttendeeID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Tickets_AppliedVoucherID]
+        FOREIGN KEY ([AppliedVoucherID]) REFERENCES [dbo].[UserVouchers] ([UserVoucherID]),
+    CONSTRAINT [FK_Tickets_BookingID]
+        FOREIGN KEY ([BookingID], [EventID]) REFERENCES [dbo].[Bookings] ([BookingID], [EventID]),
+    CONSTRAINT [FK_Tickets_CheckedBy]
+        FOREIGN KEY ([CheckedBy]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_Tickets_OriginalPrice] CHECK ([OriginalPrice] >= 0),
+    CONSTRAINT [CK_Tickets_PlatformSubsidy] CHECK ([PlatformSubsidy] >= 0),
+    CONSTRAINT [CK_Tickets_ActualPaid] CHECK ([ActualPaid] >= 0),
+    CONSTRAINT [CK_Tickets_PlatformFee] CHECK ([PlatformFee] >= 0),
+    CONSTRAINT [CK_Tickets_HostNet] CHECK ([HostNet] >= 0),
+    CONSTRAINT [CK_Tickets_AdmissionStatus] CHECK ([AdmissionStatus] IN ('INVITED','ACCEPTED','DECLINED','VALID','ADMITTED','NO_SHOW','VOID')),
+    CONSTRAINT [CK_Tickets_RefundAmount] CHECK ([RefundAmount] BETWEEN 0 AND [ActualPaid]),
+    CONSTRAINT [CK_Tickets_HostRelief] CHECK ([HostRelief] >= 0),
+    CONSTRAINT [CK_Tickets_EarningsUsed] CHECK ([EarningsUsed] BETWEEN 0 AND [ActualPaid]),
+    CONSTRAINT [CK_Tickets_ReleasedNet] CHECK ([ReleasedNet] >= 0),
+    CONSTRAINT [CK_Tickets_PaidSplit] CHECK ([ActualPaid] = [HostNet] + [PlatformFee]),
+    CONSTRAINT [CK_Tickets_SalePrice] CHECK ([AdmissionStatus] IN ('INVITED','ACCEPTED','DECLINED','VOID') OR [OriginalPrice] = [ActualPaid] + [PlatformSubsidy]),
+    CONSTRAINT [CK_Tickets_IssuedQR] CHECK ([AdmissionStatus] <> 'VALID' OR [QRCode] IS NOT NULL)
+);
+CREATE UNIQUE INDEX [UX_Tickets_Holder] ON [dbo].[Tickets] ([EventID], [AttendeeID])
+    WHERE [AdmissionStatus] IN ('VALID', 'ADMITTED');
+CREATE UNIQUE INDEX [UX_Tickets_QR] ON [dbo].[Tickets] ([QRCode])
+    WHERE [QRCode] IS NOT NULL;
+CREATE UNIQUE INDEX [UX_Tickets_Voucher] ON [dbo].[Tickets] ([AppliedVoucherID])
+    WHERE [AppliedVoucherID] IS NOT NULL;
+CREATE INDEX [IX_Tickets_Order] ON [dbo].[Tickets] ([BookingID], [EventID]);
+CREATE INDEX [IX_Tickets_Attendee] ON [dbo].[Tickets] ([AttendeeID], [AdmissionStatus]);
+CREATE TABLE [dbo].[EventReviews] (
+    [ReviewID]      INT            IDENTITY(1,1) NOT NULL,
+    [EventID]       INT            NOT NULL,
+    [AttendeeID]    INT            NOT NULL,
+    [TicketID]      INT            NOT NULL,
+    [Rating]        INT            NOT NULL,
+    [Comment]       NVARCHAR(500)  NULL,
+    [CreatedAt]     DATETIME2      NOT NULL CONSTRAINT [DF_EventReviews_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [EditedAt]      DATETIME2      NULL,
+    [HostReply]     NVARCHAR(500)  NULL,
+    [HiddenReason]  NVARCHAR(300)  NULL,
+
+    CONSTRAINT [PK_EventReviews] PRIMARY KEY CLUSTERED ([ReviewID]),
+    CONSTRAINT [UQ_EventReviews_EventID_AttendeeID] UNIQUE ([EventID], [AttendeeID]),
+    CONSTRAINT [UQ_EventReviews_TicketID] UNIQUE ([TicketID]),
+
+    CONSTRAINT [FK_EventReviews_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+    CONSTRAINT [FK_EventReviews_AttendeeID]
+        FOREIGN KEY ([AttendeeID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_EventReviews_TicketID]
+        FOREIGN KEY ([TicketID], [EventID], [AttendeeID]) REFERENCES [dbo].[Tickets] ([TicketID], [EventID], [AttendeeID]),
+
+    CONSTRAINT [CK_EventReviews_Rating] CHECK ([Rating] BETWEEN 1 AND 5)
+);
+CREATE TABLE [dbo].[Disputes] (
+    [DisputeID]       INT            IDENTITY(1,1) NOT NULL,
+    [EventID]         INT            NOT NULL,
+    [TicketID]        INT            NULL,
+    [ReporterID]      INT            NOT NULL,
+    [TargetUserID]    INT            NULL,
+    [ResolvedBy]      INT            NULL,
+    [DisputeType]     VARCHAR(30)    NOT NULL,
+    [Reason]          NVARCHAR(500)  NOT NULL,
+    [EvidenceUrl]     NVARCHAR(300)  NULL,
+    [Status]          VARCHAR(25)    NOT NULL,
+    [ResolutionNote]  NVARCHAR(500)  NULL,
+    [CreatedAt]       DATETIME2      NOT NULL CONSTRAINT [DF_Disputes_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [ResolvedAt]      DATETIME2      NULL,
+    [AppealedAt]      DATETIME2      NULL,
+    [AppealReason]    NVARCHAR(500)  NULL,
+    [AssignedTo]      INT            NULL,
+    [HoldScope]       VARCHAR(24)    NOT NULL,
+    [ReviewDueAt]     DATETIME2      NULL,
+    [AppealDeadline]  DATETIME2      NULL,
+
+    CONSTRAINT [PK_Disputes] PRIMARY KEY CLUSTERED ([DisputeID]),
+
+    CONSTRAINT [FK_Disputes_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+    CONSTRAINT [FK_Disputes_TicketID]
+        FOREIGN KEY ([TicketID], [EventID]) REFERENCES [dbo].[Tickets] ([TicketID], [EventID]),
+    CONSTRAINT [FK_Disputes_ReporterID]
+        FOREIGN KEY ([ReporterID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Disputes_TargetUserID]
+        FOREIGN KEY ([TargetUserID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Disputes_ResolvedBy]
+        FOREIGN KEY ([ResolvedBy]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Disputes_AssignedTo]
+        FOREIGN KEY ([AssignedTo]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_Disputes_DisputeType] CHECK ([DisputeType] IN ('PAID_REFUND','HOST_REPORT_ATTENDEE','EVENT_REPORT','SERVICE_REPORT')),
+    CONSTRAINT [CK_Disputes_Status] CHECK ([Status] IN ('OPEN','NEEDS_EVIDENCE','RULED','APPEALED','ESCALATED','RESOLVED_REFUND','RESOLVED_PENALTY','REJECTED')),
+    CONSTRAINT [CK_Disputes_HoldScope] CHECK ([HoldScope] IN ('NONE','TICKET','EVENT')),
+    CONSTRAINT [CK_Disputes_Subject] CHECK (([DisputeType] = 'EVENT_REPORT' AND [TicketID] IS NULL) OR ([DisputeType] <> 'EVENT_REPORT' AND [TicketID] IS NOT NULL)),
+    CONSTRAINT [CK_Disputes_ScopedHold] CHECK ([HoldScope] <> 'TICKET' OR [TicketID] IS NOT NULL),
+    CONSTRAINT [CK_Disputes_ReportedUser] CHECK ([DisputeType] <> 'HOST_REPORT_ATTENDEE' OR [TargetUserID] IS NOT NULL)
+);
+CREATE UNIQUE INDEX [UX_Disputes_OpenRefund] ON [dbo].[Disputes] ([TicketID])
+    WHERE [DisputeType] = 'PAID_REFUND'
+      AND [Status] IN ('OPEN','NEEDS_EVIDENCE','RULED','APPEALED','ESCALATED');
+CREATE INDEX [IX_Disputes_Holds] ON [dbo].[Disputes] ([EventID], [Status], [HoldScope]);
+CREATE TABLE [dbo].[PayoutRequests] (
+    [PayoutID]         INT               IDENTITY(1,1) NOT NULL,
+    [HostID]           INT               NOT NULL,
+    [ReviewedBy]       INT               NULL,
+    [Amount]           DECIMAL(18,2)     NOT NULL,
+    [Status]           VARCHAR(20)       NOT NULL,
+    [TransactionRef]   VARCHAR(100)      NULL,
+    [ReviewNote]       NVARCHAR(300)     NULL,
+    [RequestedAt]      DATETIME2         NOT NULL CONSTRAINT [DF_PayoutRequests_RequestedAt] DEFAULT (SYSUTCDATETIME()),
+    [ProcessedAt]      DATETIME2         NULL,
+    [RequestKey]       UNIQUEIDENTIFIER  NOT NULL,
+    [DemoDestination]  VARCHAR(64)       NOT NULL,
+
+    CONSTRAINT [PK_PayoutRequests] PRIMARY KEY CLUSTERED ([PayoutID]),
+    CONSTRAINT [UQ_PayoutRequests_RequestKey] UNIQUE ([RequestKey]),
+
+    CONSTRAINT [FK_PayoutRequests_HostID]
+        FOREIGN KEY ([HostID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_PayoutRequests_ReviewedBy]
+        FOREIGN KEY ([ReviewedBy]) REFERENCES [dbo].[Users] ([UserID]),
+
+    CONSTRAINT [CK_PayoutRequests_Amount] CHECK ([Amount] > 0),
+    CONSTRAINT [CK_PayoutRequests_Status] CHECK ([Status] IN ('PENDING','REVIEW','PROCESSING','PAID','REJECTED','FAILED'))
+);
+CREATE UNIQUE INDEX [UX_PayoutRequests_Ref] ON [dbo].[PayoutRequests] ([TransactionRef])
+    WHERE [TransactionRef] IS NOT NULL;
+CREATE TABLE [dbo].[MoneyOperations] (
+    [OperationID]    UNIQUEIDENTIFIER  NOT NULL,
+    [RequestKey]     UNIQUEIDENTIFIER  NOT NULL,
+    [OperationType]  VARCHAR(50)       NOT NULL,
+    [RequestHash]    VARBINARY(64)     NOT NULL,
+    [CreatedAt]      DATETIME2         NOT NULL,
+    [PostedAt]       DATETIME2         NULL,
+    [BatchKey]       UNIQUEIDENTIFIER  NULL,
+    [Amount]         DECIMAL(18,2)     NOT NULL,
+    [RetryCount]     INT               NOT NULL CONSTRAINT [DF_MoneyOperations_RetryCount] DEFAULT (0),
+    [LastError]      NVARCHAR(250)     NULL,
+    [ActorID]        INT               NULL,
+    [DisputeID]      INT               NULL,
+    [Reason]         NVARCHAR(250)     NULL,
+    [ReversesID]     UNIQUEIDENTIFIER  NULL,
+    [TicketID]       INT               NULL,
+    [Status]         VARCHAR(10)       NOT NULL,
+
+    CONSTRAINT [PK_MoneyOperations] PRIMARY KEY CLUSTERED ([OperationID]),
+    CONSTRAINT [UQ_MoneyOperations_RequestKey] UNIQUE ([RequestKey]),
+
+    CONSTRAINT [FK_MoneyOperations_ActorID]
+        FOREIGN KEY ([ActorID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_MoneyOperations_DisputeID]
+        FOREIGN KEY ([DisputeID]) REFERENCES [dbo].[Disputes] ([DisputeID]),
+    CONSTRAINT [FK_MoneyOperations_ReversesID]
+        FOREIGN KEY ([ReversesID]) REFERENCES [dbo].[MoneyOperations] ([OperationID]),
+    CONSTRAINT [FK_MoneyOperations_TicketID]
+        FOREIGN KEY ([TicketID]) REFERENCES [dbo].[Tickets] ([TicketID]),
+
+    CONSTRAINT [CK_MoneyOperations_Amount] CHECK ([Amount] > 0),
+    CONSTRAINT [CK_MoneyOperations_RetryCount] CHECK ([RetryCount] >= 0),
+    CONSTRAINT [CK_MoneyOperations_Status] CHECK ([Status] IN ('PENDING','POSTED','FAILED')),
+    CONSTRAINT [CK_MoneyOperations_Posting] CHECK (([Status] = 'POSTED' AND [PostedAt] IS NOT NULL) OR ([Status] <> 'POSTED' AND [PostedAt] IS NULL)),
+    CONSTRAINT [CK_MoneyOperations_Reversal] CHECK ([ReversesID] <> [OperationID])
+);
+CREATE INDEX [IX_MoneyOperations_Ticket] ON [dbo].[MoneyOperations] ([TicketID], [Status]);
+CREATE TABLE [dbo].[MoneyLedger] (
+    [MoneyTxID]      INT               IDENTITY(1,1) NOT NULL,
+    [UserID]         INT               NULL,
+    [PayoutID]       INT               NULL,
+    [TicketID]       INT               NULL,
+    [BucketType]     VARCHAR(20)       NOT NULL,
+    [TxType]         VARCHAR(30)       NOT NULL,
+    [Amount]         DECIMAL(18,2)     NOT NULL,
+    [BalanceAfter]   DECIMAL(18,2)     NOT NULL,
+    [Description]    NVARCHAR(300)     NULL,
+    [CreatedAt]      DATETIME2         NOT NULL CONSTRAINT [DF_MoneyLedger_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [OperationID]    UNIQUEIDENTIFIER  NOT NULL,
+    [EarningsDelta]  DECIMAL(18,2)     NOT NULL CONSTRAINT [DF_MoneyLedger_EarningsDelta] DEFAULT (0),
+
+    CONSTRAINT [PK_MoneyLedger] PRIMARY KEY CLUSTERED ([MoneyTxID]),
+
+    CONSTRAINT [FK_MoneyLedger_UserID]
+        FOREIGN KEY ([UserID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_MoneyLedger_PayoutID]
+        FOREIGN KEY ([PayoutID]) REFERENCES [dbo].[PayoutRequests] ([PayoutID]),
+    CONSTRAINT [FK_MoneyLedger_TicketID]
+        FOREIGN KEY ([TicketID]) REFERENCES [dbo].[Tickets] ([TicketID]),
+    CONSTRAINT [FK_MoneyLedger_OperationID]
+        FOREIGN KEY ([OperationID]) REFERENCES [dbo].[MoneyOperations] ([OperationID]),
+
+    CONSTRAINT [CK_MoneyLedger_BucketType] CHECK ([BucketType] IN ('AVAILABLE','ESCROW','PENDING_PAYOUT','PLATFORM','CLEARING','REFUND_RESERVE')),
+    CONSTRAINT [CK_MoneyLedger_TxType] CHECK ([TxType] IN ('TOP_UP','TICKET_PAY','ESCROW_IN','ESCROW_RELEASE','PAYOUT_LOCK','PAYOUT_PAID','PAYOUT_REJECT','REFUND','RESERVE_FUND')),
+    CONSTRAINT [CK_MoneyLedger_BalanceAfter] CHECK ([BalanceAfter] >= 0 OR [BucketType] = 'CLEARING')
+);
+CREATE INDEX [IX_MoneyLedger_Operation] ON [dbo].[MoneyLedger] ([OperationID]);
+CREATE INDEX [IX_MoneyLedger_Account] ON [dbo].[MoneyLedger] ([UserID], [CreatedAt]);
+CREATE TABLE [dbo].[MiniGameConfigs] (
+    [GameID]          INT            IDENTITY(1,1) NOT NULL,
+    [CreatedBy]       INT            NULL,
+    [EventID]         INT            NULL,
+    [GameType]        VARCHAR(25)    NOT NULL,
+    [Title]           NVARCHAR(120)  NOT NULL,
+    [PromptIdea]      NVARCHAR(500)  NULL,
+    [ContentJson]     NVARCHAR(MAX)  NOT NULL,
+    [MaxRewardCoins]  INT            NOT NULL,
+    [IsActive]        BIT            NOT NULL CONSTRAINT [DF_MiniGameConfigs_IsActive] DEFAULT (0),
+    [CreatedAt]       DATETIME2      NOT NULL CONSTRAINT [DF_MiniGameConfigs_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+
+    CONSTRAINT [PK_MiniGameConfigs] PRIMARY KEY CLUSTERED ([GameID]),
+
+    CONSTRAINT [FK_MiniGameConfigs_CreatedBy]
+        FOREIGN KEY ([CreatedBy]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_MiniGameConfigs_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+
+    CONSTRAINT [CK_MiniGameConfigs_GameType] CHECK ([GameType] IN ('LUCKY_WHEEL','MILLIONAIRE','CROSSWORD')),
+    CONSTRAINT [CK_MiniGameConfigs_MaxRewardCoins] CHECK ([MaxRewardCoins] >= 0),
+    CONSTRAINT [CK_MiniGameConfigs_Content] CHECK (ISJSON([ContentJson]) = 1)
+);
+CREATE TABLE [dbo].[CoinLedger] (
+    [CoinTxID]       INT            IDENTITY(1,1) NOT NULL,
+    [UserID]         INT            NOT NULL,
+    [RefType]        VARCHAR(30)    NOT NULL,
+    [RewardKey]      VARCHAR(120)   NOT NULL,
+    [Amount]         INT            NOT NULL,
+    [BalanceAfter]   INT            NOT NULL,
+    [Description]    NVARCHAR(300)  NULL,
+    [CreatedAt]      DATETIME2      NOT NULL CONSTRAINT [DF_CoinLedger_CreatedAt] DEFAULT (SYSUTCDATETIME()),
+    [AchievementID]  INT            NULL,
+    [GameID]         INT            NULL,
+    [UserVoucherID]  INT            NULL,
+    [LocalDay]       DATE           NOT NULL,
+    [DebtDelta]      INT            NOT NULL CONSTRAINT [DF_CoinLedger_DebtDelta] DEFAULT (0),
+
+    CONSTRAINT [PK_CoinLedger] PRIMARY KEY CLUSTERED ([CoinTxID]),
+    CONSTRAINT [UQ_CoinLedger_UserID_RewardKey] UNIQUE ([UserID], [RewardKey]),
+
+    CONSTRAINT [FK_CoinLedger_UserID]
+        FOREIGN KEY ([UserID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_CoinLedger_AchievementID]
+        FOREIGN KEY ([AchievementID]) REFERENCES [dbo].[Achievements] ([AchievementID]),
+    CONSTRAINT [FK_CoinLedger_GameID]
+        FOREIGN KEY ([GameID]) REFERENCES [dbo].[MiniGameConfigs] ([GameID]),
+    CONSTRAINT [FK_CoinLedger_UserVoucherID]
+        FOREIGN KEY ([UserVoucherID]) REFERENCES [dbo].[UserVouchers] ([UserVoucherID]),
+
+    CONSTRAINT [CK_CoinLedger_RefType] CHECK ([RefType] IN ('DAILY_CHECKIN','MINI_GAME','DAILY_BONUS','ACHIEVEMENT','VOUCHER_REDEEM','REVERSAL')),
+    CONSTRAINT [CK_CoinLedger_BalanceAfter] CHECK ([BalanceAfter] >= 0)
+);
+CREATE UNIQUE INDEX [UX_CoinLedger_Daily] ON [dbo].[CoinLedger] ([UserID], [LocalDay], [RefType])
+    WHERE [RefType] IN ('DAILY_CHECKIN','DAILY_BONUS');
+CREATE TABLE [dbo].[Notifications] (
+    [NoticeID]     INT            IDENTITY(1,1) NOT NULL,
+    [UserID]       INT            NOT NULL,
+    [EventID]      INT            NULL,
+    [DeliveryKey]  VARCHAR(160)   NOT NULL,
+    [Channel]      VARCHAR(50)    NOT NULL,
+    [Message]      NVARCHAR(600)  NOT NULL,
+    [DueAt]        DATETIME2      NOT NULL,
+    [SentAt]       DATETIME2      NULL,
+    [ReadAt]       DATETIME2      NULL,
+    [Attempts]     INT            NOT NULL CONSTRAINT [DF_Notifications_Attempts] DEFAULT (0),
+    [LeaseUntil]   DATETIME2      NULL,
+    [LastError]    NVARCHAR(200)  NULL,
+
+    CONSTRAINT [PK_Notifications] PRIMARY KEY CLUSTERED ([NoticeID]),
+    CONSTRAINT [UQ_Notifications_DeliveryKey] UNIQUE ([DeliveryKey]),
+
+    CONSTRAINT [FK_Notifications_UserID]
+        FOREIGN KEY ([UserID]) REFERENCES [dbo].[Users] ([UserID]),
+    CONSTRAINT [FK_Notifications_EventID]
+        FOREIGN KEY ([EventID]) REFERENCES [dbo].[Events] ([EventID]),
+
+    CONSTRAINT [CK_Notifications_Attempts] CHECK ([Attempts] >= 0)
+);
+CREATE INDEX [IX_Notifications_Queue] ON [dbo].[Notifications] ([DueAt], [LeaseUntil])
+    INCLUDE ([SentAt]) WHERE [SentAt] IS NULL;

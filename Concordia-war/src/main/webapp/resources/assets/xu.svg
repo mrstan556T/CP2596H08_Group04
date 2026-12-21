@@ -1,0 +1,8 @@
+<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg"><defs>
+<linearGradient id="gold" x2=".8" y2="1"><stop stop-color="#f9b13c"/><stop offset=".3" stop-color="#fff2a1"/><stop offset=".64" stop-color="#f3ac39"/><stop offset="1" stop-color="#ffe896"/></linearGradient>
+<linearGradient id="edge"><stop stop-color="#ce7f18"/><stop offset=".3" stop-color="#fed373"/><stop offset=".64" stop-color="#ae550d"/><stop offset=".9" stop-color="#ffe18b"/><stop offset="1" stop-color="#b96913"/></linearGradient>
+<path id="star" d="M130 54 Q135 110 199 121 Q135 130 130 190 Q120 130 61 121 Q120 110 130 54"/></defs>
+<circle cx="130" cy="138" r="111" fill="url(#edge)"/><circle cx="130" cy="122" r="111" fill="url(#gold)" stroke="#fff0ad" stroke-width="3"/>
+<circle cx="130" cy="122" r="101" fill="none" stroke="#b8721c" stroke-width="4" stroke-dasharray="1.5 4"/>
+<circle cx="130" cy="122" r="90" fill="#b96513"/><ellipse cx="131" cy="125" rx="88" ry="87" fill="url(#gold)" stroke="#ffefa5" stroke-width="2"/>
+<use href="#star" fill="#bf7413" y="5"/><use href="#star" fill="url(#gold)" stroke="#fffaaf" stroke-width="4"/></svg>

@@ -1,0 +1,22 @@
+<web-app xmlns="https://jakarta.ee/xml/ns/jakartaee" version="6.1">
+    <display-name>Concordia</display-name>
+    <context-param>
+        <param-name>jakarta.faces.PROJECT_STAGE</param-name>
+        <param-value>Production</param-value>
+    </context-param>
+    <servlet>
+        <servlet-name>Faces Servlet</servlet-name>
+        <servlet-class>jakarta.faces.webapp.FacesServlet</servlet-class>
+        <load-on-startup>1</load-on-startup>
+    </servlet>
+    <servlet-mapping>
+        <servlet-name>Faces Servlet</servlet-name>
+        <url-pattern>*.xhtml</url-pattern>
+    </servlet-mapping>
+    <welcome-file-list>
+        <welcome-file>QT_DSEvent.xhtml</welcome-file>
+    </welcome-file-list>
+    <security-role><role-name>MEMBER</role-name></security-role>
+    <security-role><role-name>MODERATOR</role-name></security-role>
+    <security-role><role-name>ADMIN</role-name></security-role>
+</web-app>

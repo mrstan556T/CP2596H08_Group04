@@ -1,0 +1,439 @@
+.preview-banner {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 var(--gutter);
+  background: #191925;
+  color: #fff;
+  min-height: 36px;
+  font-size: 12px;
+}
+.preview-banner span {
+  color: #d2d2dc;
+}
+.preview-banner button.plain {
+  font-size: 12px;
+  color: white;
+  min-height: 34px;
+  padding: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.preview-banner button:first-of-type {
+  margin-left: auto;
+}
+.preview-banner button:hover:not(:disabled) {
+  background: #ffffff18;
+  color: white;
+}
+.community #bar .tools {
+  gap: 10px;
+}
+.community #bar .command-open {
+  min-width: 38px;
+  width: 38px;
+  padding: 0;
+  border-radius: 50%;
+}
+.community #bar .command-open :is(kbd, span) {
+  display: none;
+}
+.community #bar .points-link {
+  background: var(--ambient);
+  color: var(--tone);
+  border-radius: 30px;
+  padding: 9px 13px;
+  min-height: 38px;
+  font-weight: 600;
+}
+.community #bar .notice-link {
+  min-height: 38px;
+  width: 38px;
+  min-width: 38px;
+}
+.community #bar .create-link {
+  white-space: nowrap;
+}
+#me [data-preview-name] {
+  display: block;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 5px;
+  overflow-wrap: anywhere;
+}
+.community .new-event,
+.community button.primary {
+  background: var(--tone);
+  color: white;
+}
+.community button.primary:hover:not(:disabled) {
+  background: var(--ink);
+  color: white;
+}
+.join-rewards p {
+  margin: 16px 0 24px;
+}
+.member-page.page-games .member-body {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.earn-card,
+.join-rewards {
+  padding: clamp(25px, 3vw, 44px);
+}
+.earn-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+}
+.earn-card > div {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+.earn-card span,
+.earn-card a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 15px;
+}
+.earn-card strong {
+  font-size: clamp(42px, 4vw, 62px);
+  line-height: 1.08;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+}
+.earn-card a {
+  font-size: 14px;
+}
+.earn-card a:hover {
+  text-decoration: underline;
+}
+.earn-card .claim-today {
+  padding-left: 6%;
+  width: 49%;
+  border-left: 1px solid #fff4;
+}
+.claim-today p,
+.join-rewards p {
+  color: #ffffffdf;
+  font-size: 14px;
+  max-width: 32ch;
+}
+.earn-card .claim-today button.primary,
+.join-rewards button.primary {
+  padding: 11px 20px;
+}
+.claim-today button:disabled {
+  opacity: 0.95;
+}
+.game-shelf {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  margin: 18px 0;
+}
+.game-shelf button {
+  display: block;
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  white-space: normal;
+  text-align: left;
+}
+.game-shelf button:hover:not(:disabled) {
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 10px 24px #15122212;
+}
+.game-art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1.8;
+  overflow: hidden;
+  color: white;
+  isolation: isolate;
+  background: linear-gradient(135deg, #2f2a4d, #575696);
+}
+.game-art:before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: repeating-radial-gradient(circle at 50% 50%, transparent 0 12px, #ffffff1a 13px 14px);
+}
+.art-1 {
+  background: linear-gradient(135deg, #16433c, #37847b);
+}
+.art-1:before {
+  background: repeating-linear-gradient(135deg, #ffffff12 0 1px, transparent 2px 13px);
+}
+.art-2 {
+  background: linear-gradient(135deg, #86381b, #be6937);
+}
+.art-2:before {
+  background: linear-gradient(#fff1 1px, transparent 1px), linear-gradient(90deg, #fff1 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+.game-art svg {
+  stroke-width: 1.25;
+  transition: transform 0.45s var(--ease);
+}
+.game-shelf button:hover .game-art svg {
+  transform: scale(1.12);
+}
+.game-shelf button:hover .art-0 svg {
+  transform: rotate(70deg);
+}
+.game-caption {
+  display: grid;
+  gap: 6px;
+  padding: 18px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.game-caption strong {
+  font-size: 17px;
+  letter-spacing: -0.04em;
+}
+.game-caption small {
+  font-size: 13px;
+  font-weight: 400;
+  grid-column: 1/-1;
+}
+.game-caption svg {
+  grid-column: 2;
+  grid-row: 1;
+}
+.game-library p {
+  font-size: 14px;
+}
+.game-dialog ol {
+  padding-left: 23px;
+  display: grid;
+  gap: 8px;
+}
+.game-dialog .word-board {
+  margin: auto;
+}
+.game-dialog .word-board input {
+  text-transform: uppercase;
+}
+.game-dialog .prize-disc {
+  position: relative;
+}
+.game-dialog .prize-disc span {
+  font-size: 16px;
+}
+@media (max-width: 1150px) {
+  .community #bar {
+    gap: 12px;
+    font-size: 13px;
+  }
+  .community #bar nav {
+    gap: 15px;
+  }
+  .community #bar .create-link {
+    font-size: 0;
+    gap: 0;
+  }
+  .community #bar nav svg {
+    display: none;
+  }
+  .community #bar .tools {
+    gap: 6px;
+  }
+}
+@media (max-width: 900px) {
+  .community #bar {
+    gap: 0;
+  }
+  .game-caption {
+    padding: 14px;
+  }
+}
+@media (max-width: 680px) {
+  .preview-banner {
+    gap: 7px;
+    padding-inline: 4vw;
+  }
+  .preview-banner span {
+    display: none;
+  }
+  .preview-banner button.plain,
+  .preview-banner {
+    font-size: 11px;
+  }
+  .community #bar .tools {
+    gap: 3px;
+  }
+  .community #bar .brand {
+    font-size: 17px;
+    gap: 5px;
+  }
+  .community #bar .register-link {
+    padding: 6px 10px;
+    min-height: 34px;
+    font-size: 12px;
+  }
+  .community #bar .login-link {
+    padding: 5px 7px;
+  }
+  .community #bar .points-link,
+  .community #bar .notice-link,
+  .community #bar .command-open {
+    padding: 0;
+    min-height: 32px;
+    min-width: 32px;
+    width: 32px;
+    justify-content: center;
+  }
+  .community #bar .points-link span {
+    display: none;
+  }
+  .community #bar .create-link {
+    min-width: 28px;
+    width: 28px;
+  }
+  .earn-card {
+    padding: 22px;
+    gap: 18px;
+    align-items: start;
+  }
+  .earn-card .claim-today {
+    width: 50%;
+    padding-left: 15px;
+  }
+  .earn-card h3 {
+    font-size: 17px;
+  }
+  .earn-card span,
+  .earn-card a,
+  .claim-today p {
+    font-size: 12px;
+  }
+  .earn-card .claim-today button.primary {
+    font-size: 13px;
+    padding: 8px 12px;
+  }
+  .game-shelf {
+    grid-template-columns: 100%;
+    gap: 12px;
+  }
+  .game-shelf button {
+    display: flex;
+    justify-content: start;
+    gap: 0;
+  }
+  .game-shelf .game-art {
+    width: 88px;
+    aspect-ratio: 1;
+  }
+  .game-shelf .game-art svg {
+    width: 46px;
+  }
+  .game-caption {
+    flex: 1;
+  }
+  .game-caption strong {
+    font-size: 16px;
+  }
+  .game-caption small {
+    font-size: 12px;
+  }
+}
+@media (max-width: 410px) {
+  .community #bar .create-link {
+    display: none;
+  }
+  .community #bar .brand {
+    font-size: 15px;
+  }
+  .earn-card {
+    padding: 18px 15px;
+    gap: 9px;
+  }
+  .earn-card .claim-today {
+    width: 52%;
+    padding-left: 10px;
+  }
+  .game-shelf .game-art {
+    width: 72px;
+    align-self: stretch;
+    aspect-ratio: auto;
+  }
+}
+
+.reward-summary,
+.redeem-card > div,
+.reward-summary a,
+.redeem-card small {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.reward-summary,
+.redeem-card > div {
+  justify-content: space-between;
+}
+.reward-summary a,
+.redeem-card a {
+  color: var(--tone);
+  font-size: 14px;
+  font-weight: 600;
+}
+.offer-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+}
+.redeem-card {
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+  padding: 24px;
+  background: var(--ambient);
+  border-radius: 20px;
+}
+.redeem-card h3 {
+  font-size: 24px;
+  letter-spacing: -0.045em;
+}
+.redeem-card > div {
+  margin-top: auto;
+  border-top: 1px dashed #0003;
+  padding-top: 15px;
+}
+.redeem-card small,
+.redeem-card p {
+  color: #43414c;
+  font-size: 14px;
+}
+.redeem-card:nth-child(even) {
+  background: #edf1f6;
+}
+body[data-session='preview'] .page-profile .member-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+body[data-session='preview'] .page-games .member-body,
+body[data-session='preview'] .page-store .member-body {
+  padding-bottom: 30px;
+}
+@media (max-width: 680px) {
+  .community #orb {
+    width: 38px;
+    height: 38px;
+    min-height: 38px;
+    min-width: 38px;
+    right: 10px;
+    bottom: 10px;
+  }
+  .game-caption {
+    padding: 13px;
+  }
+}

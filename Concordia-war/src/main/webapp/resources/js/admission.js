@@ -1,0 +1,288 @@
+import { changeRefund } from './rules.js';
+import { request, resolveCheckoutPath } from './gateway.js';
+import { reviewForm } from './tickets.js';
+import { $, actions, esc, btn, modal, empty, paint, toast } from './ui.js';
+import { qr } from './qr.js';
+
+const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const date = (iso) =>
+  new Date(iso).toLocaleString('en-US', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+const labels = {
+  VALID: 'Valid',
+  ADMITTED: 'Admitted',
+  VOID: 'Void',
+  INVITED: 'Invited',
+  ACCEPTED: 'Accepted',
+  OFFERED: 'Spot available',
+  DECLINED: 'Declined',
+  NO_SHOW: 'No-show',
+  WAITLISTED: 'On the waitlist',
+  PENDING_PAYMENT: 'Payment pending',
+  PENDING_APPROVAL: 'Awaiting approval',
+  CONFIRMED: 'Confirmed',
+  CHECKED_IN: 'Checked in',
+  CANCELED: 'Canceled',
+  REFUNDED: 'Refunded',
+};
+export function registration(event) {
+  if (event.sourceUrl) return '';
+  if (event.isOrganizer) return '<a href="#/member/events">Manage your event</a>';
+  if (['WAITLISTED', 'PENDING_APPROVAL', 'DECLINED'].includes(event.requestStatus))
+    return '<p>' + event.requestStatus.replaceAll('_', ' ') + '</p>';
+  if (
+    event.registered ||
+    (event.registrationStatus && !['CANCELED', 'DECLINED', 'REFUNDED'].includes(event.registrationStatus))
+  )
+    return btn('View my registration', 'openTicketMonth', event.startDate);
+  if (event.registrationOpen === false) return '<p>Registration closed</p>';
+  const full = event.remainingSeats != null && Number(event.remainingSeats) <= 0;
+  if (full && !event.waitlistEnabled) return '<p>Sold out</p>';
+
+  return btn(
+    event.requestStatus === 'OFFERED'
+      ? 'Complete registration'
+      : full
+        ? 'Review waitlist request'
+        : event.requiresApproval
+          ? 'Request to join'
+          : 'Review registration',
+    'registerEvent',
+    event.id,
+    'primary',
+  );
+}
+
+async function getQuote(eventId, trigger, offerId, voucherId, previous) {
+  if (trigger.disabled) return;
+  trigger.disabled = true;
+  try {
+    const quote = await request('registration.quote', {
+      eventId,
+      ...(offerId ? { offerId } : {}),
+      ...(voucherId ? { voucherId } : {}),
+    });
+    if (!trigger.isConnected || trigger.closest('dialog:not([open])')) return;
+    if (quote?.status === 'SIGN_IN_REQUIRED') return actions.auth('login', eventId);
+    if (quote?.status === 'ALREADY_REGISTERED') return toast('Already registered. Check My calendar.');
+    if (quote?.status === 'SOLD_OUT') return toast('No places left.');
+    if (
+      !quote?.id ||
+      String(quote.eventId) !== eventId ||
+      !Number.isFinite(Date.parse(quote.startDate)) ||
+      !Number.isSafeInteger(quote.totalUsdCents) ||
+      quote.totalUsdCents < 0 ||
+      !['REGISTER', 'WAITLIST', 'REQUEST'].includes(quote.mode) ||
+      !(Date.parse(quote.expiresAt) > Date.now())
+    )
+      throw new Error();
+    if (voucherId && String(quote.voucherId) !== voucherId) throw new Error();
+    const vouchers = quote.mode === 'REGISTER' && Array.isArray(quote.vouchers) ? quote.vouchers : [];
+    if (previous) previous.close();
+    const wait = quote.mode === 'WAITLIST';
+    const action = wait
+      ? 'Join waitlist'
+      : quote.mode === 'REQUEST'
+        ? 'Request approval'
+        : quote.totalUsdCents
+          ? 'Continue to payment'
+          : 'Confirm registration';
+    const d = modal(
+      'Review registration',
+      `<h2>${esc(quote.title)}</h2><p>${date(quote.startDate)} (GMT+7)</p>
+      <small>Offer valid until ${date(quote.expiresAt)} (GMT+7)</small>
+      ${vouchers.length || voucherId ? `<label>Ticket voucher<select name="ticketVoucher"><option value="">None</option>${vouchers.map((v) => `<option value="${esc(v.id)}" ${String(v.id) === voucherId ? 'selected' : ''}>${esc(v.name)}</option>`).join('')}</select></label>` : ''}
+      ${voucherId ? `<p>Applied voucher · ${esc(quote.voucherName || voucherId)}</p>` : ''}
+      <p>1 ticket · ${money.format(quote.totalUsdCents / 100)}</p>
+      <p>${wait ? 'Joining the waitlist does not reserve a ticket or take payment.' : quote.mode === 'REQUEST' ? 'Your host must approve your request before a ticket can be issued.' : esc(quote.terms)}</p>
+      ${btn(action, 'confirmRegistration', '', 'primary')}<p class="feedback" role="status"></p>`,
+    );
+    const button = $('[data-do=confirmRegistration]', d);
+    const picker = $('[name=ticketVoucher]', d);
+    if (picker)
+      picker.onchange = async () => {
+        button.disabled = true;
+        await getQuote(eventId, picker, offerId, picker.value, d);
+        if (d.open) {
+          picker.value = voucherId || '';
+          $('.feedback', d).textContent =
+            'Price could not be updated. Close this window and review your ticket again.';
+        }
+      };
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      if (picker) picker.disabled = true;
+      const output = $('.feedback', d);
+      if (Date.parse(quote.expiresAt) <= Date.now()) {
+        output.textContent = 'Offer expired. Close and review registration again.';
+        return;
+      }
+      try {
+        const result = await request('registration.confirm', {
+          quoteId: quote.id,
+          requestKey: crypto.randomUUID(),
+        });
+        const allowed = {
+          REGISTER: 'CONFIRMED',
+          WAITLIST: 'WAITLISTED',
+          REQUEST: 'PENDING_APPROVAL',
+        };
+        if (!result?.id || result.status !== allowed[quote.mode]) throw new Error();
+        if (!d.open) return;
+        if (result.status === 'PENDING_PAYMENT') {
+          location.assign(resolveCheckoutPath(result.checkoutPath));
+          return;
+        }
+        document.dispatchEvent(new CustomEvent('ticketperiod', { detail: quote.startDate }));
+        $('.body', d).innerHTML =
+          `<h3>${labels[result.status]}</h3><a class="new-event" href="#/member/tickets">My calendar</a>`;
+      } catch {
+        output.textContent = 'Registration not confirmed. Check My calendar before retrying.';
+      }
+    };
+  } catch {
+    toast('Could not verify availability. Please try again.');
+  } finally {
+    trigger.disabled = false;
+  }
+}
+let current;
+export async function loadTickets() {
+  current?.abort();
+  const root = $('#my-tickets');
+  if (!root) return;
+  const controller = (current = new AbortController());
+  const period = root.dataset.date;
+  try {
+    const rows = await request('tickets.list', { period, timeZone: 'Asia/Ho_Chi_Minh' }, controller.signal);
+    if (!root.isConnected || controller.signal.aborted) return;
+    if (!Array.isArray(rows)) throw new Error();
+    root.innerHTML = rows.length
+      ? rows
+          .map(
+            (r, i) =>
+              `<button type="button" class="ticket-link" data-ticket="${i}"><strong>${esc(r.title)}</strong>
+      <span>${date(r.startDate)}</span><span>${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span></button>`,
+          )
+          .join('')
+      : empty('No tickets for this period', 'Select another date or explore upcoming events.', 'ticket') +
+        '<a class="new-event" href="#/member/discover">Explore events</a>';
+    root.onclick = (e) => {
+      const button = e.target.closest('[data-ticket]');
+      if (!button) return;
+      const r = rows[button.dataset.ticket];
+      const ticketPath = r.id ? '#/member/tickets/' + encodeURIComponent(r.id) : null;
+      if (ticketPath && location.hash !== ticketPath) history.pushState(null, '', ticketPath);
+      const holder = r.isHolder === true,
+        buyer = r.isBuyer === true;
+      const admitted =
+        holder &&
+        ['CONFIRMED', 'CHECKED_IN', 'VALID', 'ADMITTED'].includes(r.status) &&
+        !['POSTPONED', 'CANCELLED', 'CANCELED'].includes(r.eventStatus);
+      const code =
+        admitted &&
+        ['VALID', 'CONFIRMED'].includes(r.status) &&
+        typeof r.code === 'string' &&
+        /^[a-zA-Z0-9_-]{1,17}$/.test(r.code)
+          ? qr(r.code)
+          : '';
+      const detail = modal(
+        buyer ? 'Order details' : 'Ticket details',
+        `<h2>${esc(r.title)}</h2><strong>${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</strong>
+        <p>${date(r.startDate)} (GMT+7)</p>${admitted ? '<p>' + esc(r.venue) + '</p>' : ''}
+        ${code ? '<div class="ticket-qr">' + code + '</div>' : ''}${admitted && ['VALID', 'CONFIRMED'].includes(r.status) && r.code ? '<p>Ticket code · ' + esc(r.code) + '</p>' : ''}
+        ${r.status === 'OFFERED' && r.offerId && r.eventId && Date.parse(r.expiresAt) > Date.now() ? `<p>Claim by ${date(r.expiresAt)} (GMT+7)</p>${btn('Review offer', 'claimOffer', '', 'primary')}` : ''}
+        ${r.status === 'OFFERED' && Date.parse(r.expiresAt) <= Date.now() ? '<p>This offer has expired.</p>' : ''}
+        ${buyer && r.id && r.canCancel === true && ['WAITLISTED', 'PENDING_APPROVAL', 'CONFIRMED', 'VALID'].includes(r.status) ? btn(cancelLabel(r.status), 'cancelTicket') : ''}
+        ${r.eventStatus === 'COMPLETED' ? btn('Reviews', 'eventReviews', r.eventId) : ''}
+        ${holder && r.id && (['CHECKED_IN', 'ADMITTED'].includes(r.status) || r.verifiedAttendance) && !r.reviewId && r.canReview === true && Date.parse(r.endDate) <= Date.now() ? btn('Write a review', 'ticketReview') : ''}
+        ${buyer && r.status === 'PENDING_PAYMENT' && r.id && r.canResume === true ? btn('Continue to payment', 'resumePayment', '', 'primary') : ''}
+        ${r.eventStatus === 'POSTPONED' ? '<p>Postponed · Admission paused</p>' : ''}
+ ${buyer && r.receiptId ? '<p>Receipt ' + esc(r.receiptId) + '</p>' : ''}
+ ${r.previousStartDate ? '<p>Previous date · ' + date(r.previousStartDate) + '</p>' : ''}
+ ${(r.history || []).map((x) => '<p>' + esc(x.status) + ' · ' + date(x.at) + '</p>').join('')}
+ <a href="#/member/disputes">${buyer && (r.newStart ? changeRefund(r) : r.canRefund && !r.openClaim) ? 'Request refund' : 'Get support'}</a>`,
+      );
+      detail.addEventListener('close', () => {
+        if (location.hash === ticketPath) history.replaceState(null, '', '#/member/tickets');
+      });
+      const review = $('[data-do=ticketReview]', detail);
+      if (review)
+        review.onclick = () => {
+          const d = modal('Review event', reviewForm());
+          const ticket = document.createElement('input');
+          ticket.type = 'hidden';
+          ticket.name = 'ticketId';
+          ticket.value = r.id;
+          $('form', d).append(ticket);
+        };
+      const resume = $('[data-do=resumePayment]', detail);
+      if (resume)
+        resume.onclick = async () => {
+          resume.disabled = true;
+          try {
+            const result = await request('tickets.resumePayment', { ticketId: r.id, version: r.version });
+            if (!detail.open) return;
+            if (result.id !== r.id || result.status !== 'PENDING_PAYMENT') throw new Error();
+            location.assign(resolveCheckoutPath(result.checkoutPath));
+          } catch {
+            toast('Payment unavailable. Check the latest ticket status.');
+            loadTickets();
+          }
+        };
+      const cancel = $('[data-do=cancelTicket]', detail);
+      if (cancel) cancel.onclick = () => confirmCancel(r, detail);
+      const claim = $('[data-do=claimOffer]', detail);
+      if (claim) claim.onclick = () => getQuote(String(r.eventId), claim, r.offerId);
+    };
+    paint();
+    const route = location.hash.split('/')[3];
+    if (route && location.hash.startsWith('#/member/tickets/') && !$('dialog[open]')) {
+      const index = rows.findIndex((r) => r.id && encodeURIComponent(r.id) === route);
+      if (index >= 0) $('[data-ticket="' + index + '"]', root).click();
+    }
+  } catch {
+    if (controller.signal.aborted) return;
+    root.innerHTML = '<p>Could not load tickets.</p>' + btn('Retry', 'reloadTickets');
+  }
+}
+actions.reloadTickets = loadTickets;
+
+const cancelLabel = (status) =>
+  status === 'WAITLISTED'
+    ? 'Leave waitlist'
+    : status === 'PENDING_APPROVAL'
+      ? 'Withdraw request'
+      : 'Cancel ticket';
+function confirmCancel(row, parent) {
+  const label = cancelLabel(row.status);
+  const d = modal(
+    label + '?',
+    `<strong>${esc(row.title)}</strong><p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p>${btn(label, 'confirmCancel', '', 'primary')}${btn('Go back', 'close')}<p class="feedback" role="alert"></p>`,
+  );
+  const button = $('[data-do=confirmCancel]', d);
+  button.onclick = async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const result = await request('tickets.cancel', { ticketId: row.id, version: row.version });
+      if (result?.id !== row.id || result.status !== 'CANCELED') throw new Error();
+      d.close();
+      parent.close();
+      loadTickets();
+      toast('Registration canceled.');
+    } catch {
+      $('.feedback', d).textContent = 'Cancellation not confirmed. Refresh your tickets before retrying.';
+      loadTickets();
+    }
+  };
+}
+
+actions.openTicketMonth = (iso) => {
+  document.dispatchEvent(new CustomEvent('ticketperiod', { detail: iso }));
+  actions.navigate('member/tickets');
+};

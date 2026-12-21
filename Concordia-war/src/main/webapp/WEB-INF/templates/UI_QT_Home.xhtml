@@ -1,0 +1,32 @@
+<ui:composition xmlns="http://www.w3.org/1999/xhtml"
+                xmlns:ui="jakarta.faces.facelets">
+    <template id="home-hero">
+        <section class="cc-intro" aria-label="Concordia">
+            <div class="cc-art" aria-hidden="true">
+                <div class="cc-ring"></div>
+                <div class="cc-object">
+                    <img src="resources/assets/cc-glass.webp"
+                         fetchpriority="high" alt=""/>
+                    <canvas></canvas>
+                </div>
+            </div>
+            <div class="cc-intro-copy">
+                <h1>Come<br/><em>together.</em></h1>
+                <p>Discover events in Can Tho, bring your own ideas to life and earn rewards along the way.</p>
+                <div class="cc-start"></div>
+            </div>
+        </section>
+    </template>
+    <template id="home-footer">
+        <footer class="marquee-foot">
+            <span><i class="mark"></i> Concordia</span>
+            <nav>
+                <button type="button" class="plain" data-do="chat">Help</button>
+                <button type="button" class="plain" data-do="helpTopic"
+                        data-id="refunds">Refunds</button>
+                <button type="button" class="plain" data-do="helpTopic"
+                        data-id="terms">Terms</button>
+            </nav>
+        </footer>
+    </template>
+</ui:composition>
