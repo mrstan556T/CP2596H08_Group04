@@ -11,6 +11,23 @@ import java.util.*;
 
 /** Per-call SQL helpers. Connections participate in the enclosing EJB transaction. */
 final class Db {
+    // Validate the actual database behind the pool before API or scheduled work.
+    static Connection azure(javax.sql.DataSource source) throws SQLException {
+        Connection connection = source.getConnection();
+        try (var statement = connection.createStatement();
+                var result = statement.executeQuery(
+                        "SELECT DB_NAME(), CAST(SERVERPROPERTY('EngineEdition') AS int)")) {
+            if (!result.next() || !"concordiaDB".equalsIgnoreCase(result.getString(1))
+                    || result.getInt(2) != 5) {
+                throw new SQLException("Azure SQL concordiaDB is required.");
+            }
+            return connection;
+        } catch (SQLException ex) {
+            connection.close();
+            throw ex;
+        }
+    }
+
     final Connection connection;
     final JsonObject input;
     final int uid;
@@ -112,6 +129,8 @@ final class Db {
                 for (int i = 1; i <= meta.getColumnCount(); i++) {
                     String key = meta.getColumnLabel(i);
                     Object value = rs.getObject(i);
+                    if (("bannerUrl".equalsIgnoreCase(key) || "avatarUrl".equalsIgnoreCase(key))
+                            && !Media.publicPath(value)) continue;
                     if (value != null) row.add(key, json(key, value).get(key));
                 }
                 result.add(row);

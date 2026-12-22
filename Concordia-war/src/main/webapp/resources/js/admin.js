@@ -122,8 +122,8 @@ changes.voucherType = (b) => {
   input.max = +b.value ? '100' : '';
   input.step = input.min = '0.01';
 };
-const policyNumber = (title, name, value, max, step = 1) =>
-  field(title, name, value, 'number', `required min="0" step="${step}" ${max != null ? `max="${max}"` : ''}`);
+const policyNumber = (title, name, max, step = 1) =>
+  field(title, name, '', 'number', `required min="0" step="${step}" ${max != null ? `max="${max}"` : ''}`);
 export const policies = () =>
   panel(
     'New policy version',
@@ -131,19 +131,19 @@ export const policies = () =>
       'policies',
       `<div class="policy-layout">
  <fieldset class="policy-group"><legend>Fees & protection</legend>
- ${policyNumber('Platform fee (%)', 'defaultCommission', 10, 100, 0.01)}
- ${policyNumber('Minimum fee after host relief (%)', 'minCommissionFloor', 5, 100, 0.01)}
- ${policyNumber('Hold after verified completion (hours)', 'escrowHoldHours', 24)}
+ ${policyNumber('Platform fee (%)', 'defaultCommission', 100, 0.01)}
+ ${policyNumber('Minimum fee after host relief (%)', 'minCommissionFloor', 100, 0.01)}
+ ${policyNumber('Hold after verified completion (hours)', 'escrowHoldHours')}
  </fieldset>
  <fieldset class="policy-group"><legend>Voluntary refunds</legend>
- ${policyNumber('48 hours or more before start (%)', 'refundEarlyPct', 100, 100, 0.01)}
- ${policyNumber('24 to under 48 hours (%)', 'refundStandardPct', 90, 100, 0.01)}
- ${policyNumber('Under 24 hours (%)', 'refundLatePct', 50, 100, 0.01)}
+ ${policyNumber('48 hours or more before start (%)', 'refundEarlyPct', 100, 0.01)}
+ ${policyNumber('24 to under 48 hours (%)', 'refundStandardPct', 100, 0.01)}
+ ${policyNumber('Under 24 hours (%)', 'refundLatePct', 100, 0.01)}
  <small>Unavailable after admission or once the event starts.</small></fieldset>
  <fieldset class="policy-group"><legend>Member rewards</legend>
- ${policyNumber('Daily check-in coins', 'dailyCheckinCoins', 10)}
- ${policyNumber('Base coins per game', 'maxMiniGameRewardPerPlay', 10, 10)}
- <div class="tier-limits">${tiers.map((t, i) => policyNumber(t + ' bonus', 'tier' + t + 'BonusCoins', tierDefaults[i].bonus)).join('')}</div>
+ ${policyNumber('Daily check-in coins', 'dailyCheckinCoins')}
+ ${policyNumber('Base coins per game', 'maxMiniGameRewardPerPlay', 10)}
+ <div class="tier-limits">${tiers.map((t, i) => policyNumber(t + ' bonus', 'tier' + t + 'BonusCoins')).join('')}</div>
  <small>Only the highest daily bonus applies.</small></fieldset></div>
  ${field('Effective from (Vietnam time)', 'effectiveAt', '', 'datetime-local')}
  ${area('Reason for change', 'reason')}

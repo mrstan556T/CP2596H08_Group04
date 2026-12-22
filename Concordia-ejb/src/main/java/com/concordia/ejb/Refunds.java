@@ -251,7 +251,10 @@ t.TicketID id,t.EventID eventId,t.EventID sourceEventId,CAST(t.ActualPaid*100 AS
 CAST(t.ActualPaid*100 AS bigint) entitlementCents,CAST(t.RefundAmount*100 AS bigint) postedCents,
 CAST(p.pending*100 AS bigint) pendingCents,CONVERT(bit,p.uncertain) unknownOutcome,
 CAST(funds.available*100 AS bigint) availableCents,IIF(f.held>0,'ESCROW','REFUND_RESERVE') source,
-CASE WHEN p.uncertain=1 THEN '' WHEN p.pending>0 THEN 'RECONCILE' ELSE 'POST' END choices
+(SELECT TOP 1 CONVERT(varchar(36),m.OperationID) FROM MoneyOperations m
+ WHERE m.TicketID=t.TicketID AND m.Status='PENDING' AND m.OperationType='REFUND'
+ AND ISNULL(m.LastError,'')<>'WAITING_FOR_FUNDS' ORDER BY m.CreatedAt,m.OperationID) operationId,
+ CASE WHEN p.pending>0 THEN 'RECONCILE' ELSE 'POST' END choices
 FROM Events e JOIN Tickets t ON t.EventID=e.EventID
 """
                                 + OBLIGATIONS

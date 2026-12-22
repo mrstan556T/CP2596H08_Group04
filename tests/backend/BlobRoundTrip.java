@@ -7,6 +7,19 @@ import java.util.Arrays;
 public class BlobRoundTrip {
     public static void main(String[] args) {
         try {
+            String file = java.util.UUID.randomUUID() + ".jpeg";
+            for (String prefix : java.util.List.of("", "events/12/", "avatars/25/"))
+                if (!Media.publicName(prefix + file)) throw new AssertionError();
+            for (String prefix :
+                    java.util.List.of(
+                            "private/",
+                            "evidence/1/",
+                            "../private/",
+                            "events/0/",
+                            "events/1/../",
+                            "avatars//",
+                            "events/1/%2e%2e/"))
+                if (Media.publicName(prefix + file)) throw new AssertionError();
             var config = new java.util.Properties();
             config.setProperty(
                     "AZURE_BLOB_CONTAINER_URL",

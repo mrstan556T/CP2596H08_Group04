@@ -59,14 +59,15 @@ async function loadBalances() {
     if (!box.isConnected) return;
     box.innerHTML =
       [
-        ['Spendable top-ups', w.topUpCents],
-        ['Settled earnings', w.settledCents],
+        ['Available', w.availableCents],
+        ['Held in escrow', w.escrowCents],
         ['Pending payouts', w.pendingCents],
       ]
         .map(([k, v]) => `<div class="between">${k}<strong>${usd(v)}</strong></div>`)
         .join('') +
+      `<p>Available includes ${usd(w.topUpCents)} in top-ups and ${usd(w.settledCents)} in settled earnings.</p>` +
       '<div class="row">' +
-      btn('Top up', 'fund') +
+      (w.depositEligible ? btn('Top up', 'fund') : '') +
       (w.settledCents > 0 && w.withdrawalEligible === true ? btn('Withdraw earnings', 'cashOut') : '') +
       '</div>' +
       esc(w.holdReason);
@@ -234,7 +235,7 @@ async function loadHostStatus() {
     if (!el.isConnected) return;
     const state = p.paidHostVerified ? 'VERIFIED' : p.paidHostStatus || 'NOT_SUBMITTED';
     el.innerHTML =
-      `<p>${esc(state.replaceAll('_', ' '))} · ${esc(p.paidHostReason || 'Verification is required for paid events.')}</p>` +
+      `<p>${esc(state.replaceAll('_', ' '))} · ${esc(p.paidHostReason || (p.paidHostVerified ? 'You may submit paid events for review.' : 'Verification is required for paid events.'))}</p>` +
       (['NOT_SUBMITTED', 'REJECTED', 'REVOKED'].includes(state)
         ? btn(state === 'NOT_SUBMITTED' ? 'Submit evidence' : 'Resubmit evidence', 'hostProof')
         : '');

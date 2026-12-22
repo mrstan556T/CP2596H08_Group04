@@ -567,9 +567,6 @@ AND (e.HostID=? OR EXISTS(SELECT 1 FROM EventStaff g WHERE g.EventID=t.EventID A
         var doors = e.s("checkinStart").isEmpty() ? start.minusHours(1) : utc(e.s("checkinStart"));
         var last = e.s("checkinEnd").isEmpty() ? end : utc(e.s("checkinEnd"));
         check(start.isAfter(now()) && end.isAfter(start) && close.isAfter(now()));
-        String cover = Media.save(d.s("bannerFile"));
-        if (cover == null && e.s("coverKey").matches("[0-9]{1,3}"))
-            cover = "resources/assets/" + e.s("coverKey") + ".jpg";
         var policy =
                 d.one(
                         "SELECT TOP 1 VersionID id,TermsJson terms FROM PolicyVersions WHERE"
@@ -590,7 +587,7 @@ AND (e.HostID=? OR EXISTS(SELECT 1 FROM EventStaff g WHERE g.EventID=t.EventID A
                                 category,
                                 e.required("title", 150),
                                 e.required("description", 12000),
-                                cover,
+                                null, // Only a successful Blob upload can replace the banner.
                                 e.required("venue", 200),
                                 e.input.getBoolean("hideVenue"),
                                 start,
@@ -689,6 +686,28 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
                 op,
                 id,
                 submission);
+        // Resolve the event ID and validate the revision before writing a new immutable blob.
+        String banner = Media.banner(d.s("bannerFile"), id);
+        if (banner != null) {
+            check(
+                    d.update(
+                                    "UPDATE Events SET BannerUrl=? WHERE EventID=? AND HostID=?",
+                                    banner,
+                                    id,
+                                    d.uid)
+                            == 1);
+            if (!d.one(
+                            "SELECT 1 present WHERE OBJECT_ID(N'dbo.EventMediaAssets', N'U') IS NOT"
+                                + " NULL")
+                    .isEmpty()) {
+                d.update(
+                        "INSERT dbo.EventMediaAssets(EventID,UploadedBy,UsageType,FileUrl)"
+                                + " VALUES(?,?,'BANNER',?)",
+                        id,
+                        d.uid,
+                        banner);
+            }
+        }
         return json("id", id, "status", state.equals("PENDING") ? "PENDING_REVIEW" : "PUBLISHED");
     }
 }

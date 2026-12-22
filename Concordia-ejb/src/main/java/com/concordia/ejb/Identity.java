@@ -275,9 +275,12 @@ final class Identity {
                                 + "=?",
                         email);
         if (op.equals("auth.resetRequest")) {
+            // Never send a reset to an arbitrary destination or expose account existence.
+            if (!email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+[.][a-zA-Z]{2,}"))
+                return status("INVALID");
             if ((!usable(user) && !invited(user)) || !email.contains("@"))
                 user = JsonValue.EMPTY_JSON_OBJECT;
-            return send(db, user, "RESET", email, "");
+            return send(db, user, "RESET", user.getString("email", email), "");
         }
         check(op.equals("auth.login"));
         if (user.isEmpty()

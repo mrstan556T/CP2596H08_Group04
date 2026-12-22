@@ -120,7 +120,7 @@ FROM Achievements a WHERE a.IsActive=1
                         d.input.toString());
                 return status("SAVED");
             case "games.generate":
-                throw new Unavailable("AI generation is paused. Enter questions manually.");
+                return Assistant.generate(d);
             case "games.manual":
                 return ManualGame.manual(d);
             case "games.publish":

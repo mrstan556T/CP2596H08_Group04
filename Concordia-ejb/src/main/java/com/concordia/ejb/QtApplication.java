@@ -8,6 +8,7 @@ import jakarta.ejb.*;
 import jakarta.json.*;
 
 import java.sql.SQLException;
+import java.util.Set;
 
 import javax.sql.DataSource;
 
@@ -20,12 +21,10 @@ public class QtApplication {
     @Resource private SessionContext context;
 
     public JsonValue execute(String op, JsonObject data, int id, String stamp) {
-        if ("assistant.publicAsk".equals(op)
-                || "assistant.ask".equals(op)
-                || "events.describe".equals(op)
-                || "games.generate".equals(op))
-            return json("code", 503, "error", "AI assistance is paused. Continue manually.");
-        try (var c = source.getConnection()) {
+        boolean ai =
+                Set.of("assistant.publicAsk", "assistant.ask", "events.describe", "games.generate")
+                        .contains(op);
+        try (var c = Db.azure(source)) {
             var anon = new Db(c, data, 0, "");
             var u =
                     id == 0
@@ -38,8 +37,13 @@ public class QtApplication {
             if (op.startsWith("auth.")) return Identity.auth(db, op, u);
             if (op.equals("catalog.list")) return Events.catalog(db);
 
+            if (op.equals("assistant.publicAsk")) return Assistant.ask(anon, op);
             if (u.isEmpty()) return json("code", 401, "error", "Sign in to continue.");
 
+            if (op.equals("assistant.ask") || op.equals("events.describe"))
+                return Assistant.ask(db, op);
+            if (op.equals("games.generate")) db.allow("MODERATOR");
+            if (op.equals("settlement.confirm")) return Finance.batch(db);
             if (op.startsWith("categories.")
                     || op.startsWith("events.")
                     || op.startsWith("hosting.")
@@ -54,6 +58,8 @@ public class QtApplication {
             return Accounts.handle(db, op, u);
         } catch (Exception ex) {
             context.setRollbackOnly();
+            if (ai && ex instanceof Unavailable)
+                return json("code", 503, "error", "AI is unavailable. You can continue manually.");
             if (ex instanceof Unavailable) return json("code", 409, "error", ex.getMessage());
             if (ex instanceof SecurityException)
                 return json("code", 403, "error", "Access denied.");

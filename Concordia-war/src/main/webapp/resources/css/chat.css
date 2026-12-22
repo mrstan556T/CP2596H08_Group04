@@ -3,8 +3,14 @@ body:not(:has(#bar .guide-entry)) #orb {
   display: grid;
   place-items: center;
 }
-body #orb::after {
-  content: 'Chat';
+body:not([data-page='home']) #orb {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+#orb [data-emblem] {
+  display: grid;
+  place-items: center;
 }
 body dialog.talk-panel {
   position: fixed;

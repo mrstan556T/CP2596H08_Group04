@@ -83,6 +83,12 @@ VALUES(?,?,?,?,?,?,?,?,?)
             var earn = money(w, "earnings");
             if (op.equals("wallet.summary"))
                 return json(
+                        "depositEligible",
+                        u.getString("state").equals("ACTIVE"),
+                        "availableCents",
+                        cents(money(w, "available")),
+                        "escrowCents",
+                        cents(money(w, "escrow")),
                         "topUpCents",
                         cents(money(w, "available").subtract(earn)),
                         "settledCents",

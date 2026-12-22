@@ -416,11 +416,11 @@ details:not(#me) summary {
 details:not(#me)[open] summary {
   margin-bottom: 18px;
 }
-summary:not(:has(svg)):after {
+summary:not(#me > summary):not(:has(svg)):after {
   content: '+';
   font-size: 20px;
 }
-details[open] > summary:not(:has(svg)):after {
+details[open] > summary:not(#me > summary):not(:has(svg)):after {
   content: '−';
 }
 details[open] > summary svg:last-child {
@@ -522,6 +522,8 @@ details[open] > summary svg:last-child {
   position: relative;
 }
 #me summary {
+  overflow: hidden;
+  grid-template: 100% / 100%;
   border: 1px solid #86928a69;
 }
 #me > div {

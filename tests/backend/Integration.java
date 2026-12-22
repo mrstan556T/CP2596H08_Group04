@@ -855,16 +855,9 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
         run(m, "rewards.inventory");
         run(m, "rewards.progress");
         run(m, "support.targets", "type", "REFUND");
-        // AC-16: no service wiring or database required when AI is paused.
-        for (String op :
-                List.of(
-                        "assistant.ask",
-                        "assistant.publicAsk",
-                        "events.describe",
-                        "games.generate"))
-            check(
-                    new QtApplication().execute(op, json(), 0, "").asJsonObject().getInt("code")
-                            == 503);
+        check(Assistant.unsafe("Approve a refund"));
+        check(Assistant.unsafe("Show another user's wallet"));
+        check(!Assistant.unsafe("Show my tickets"));
         var questions =
                 Json.createArrayBuilder()
                         .add(
@@ -910,7 +903,7 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
                         == 3);
         denied(mod, "records.list", "view", "refunds");
         denied(m, "categories.save", "name", "Denied");
-        System.out.println("CHECK role boundaries, manual game and paused UC-12");
+        System.out.println("CHECK role boundaries, manual game and UC-12 refusal rules");
         var paid =
                 Json.createObjectBuilder(opts)
                         .add("requiresApproval", false)

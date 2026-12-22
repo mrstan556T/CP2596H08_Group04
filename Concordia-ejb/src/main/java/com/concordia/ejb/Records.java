@@ -57,9 +57,9 @@ CONCAT(AccountStatus,':',HostVerificationStatus) status,
 CASE WHEN AccountStatus='LOCKED' OR AccountStatus='RESTRICTED' THEN 'RESTORE'
 WHEN AccountStatus<>'ACTIVE' THEN ''
 WHEN Role='MODERATOR' THEN 'SUSPEND'
-WHEN HostVerificationStatus='PENDING' THEN 'VERIFY_HOST,REJECT_HOST,SUSPEND'
+WHEN HostVerificationStatus='PENDING' THEN 'VERIFY_HOST,REJECT_HOST,FREEZE_SALES,SUSPEND'
 WHEN HostVerificationStatus='VERIFIED' THEN 'REVOKE_HOST,FREEZE_SALES,SUSPEND'
-ELSE 'SUSPEND' END choices,
+ELSE 'FREEZE_SALES,SUSPEND' END choices,
 (SELECT TOP 1 Details FROM AuditLogs WHERE ActorID=UserID AND ActionType='HOST_REQUEST' ORDER BY LogID DESC) details
 FROM Users WHERE Role=? ORDER BY UserID DESC
 """,
@@ -84,20 +84,35 @@ FROM Users WHERE Role=? ORDER BY UserID DESC
             case "policyHistory" ->
                     table(
                             d,
-                            "Version|Approved by|Effective (UTC)|Reason",
+                            "Version|Approved by|Created (UTC)|Effective (UTC)|Fee %|Floor %|Hold"
+                                    + " (hours)|Reason",
                             d.rows(
-                                    "SELECT VersionID c0,ApprovedBy c1,EffectiveAt"
-                                            + " c2,JSON_VALUE(TermsJson,'$.reason') c3 FROM"
-                                            + " PolicyVersions ORDER BY VersionID DESC"));
+                                    """
+SELECT VersionID c0,ApprovedBy c1,CreatedAt c2,EffectiveAt c3,
+JSON_VALUE(TermsJson,'$.defaultCommission') c4,JSON_VALUE(TermsJson,'$.minCommissionFloor') c5,
+JSON_VALUE(TermsJson,'$.escrowHoldHours') c6,JSON_VALUE(TermsJson,'$.reason') c7
+FROM PolicyVersions ORDER BY VersionID DESC
+"""));
             case "audit" ->
                     table(
                             d,
-                            "Time (UTC)|Actor|Action|Record|ID",
+                            "Time (UTC)|Actor|Action|Record|ID|Reason",
                             d.rows(
-                                    "SELECT TOP 500 CreatedAt c0,ActorID c1,ActionType"
-                                            + " c2,TargetEntity c3,TargetID c4 FROM AuditLogs WHERE"
-                                            + " ActionType LIKE ? ORDER BY LogID DESC",
-                                    "%" + d.s("actionType") + "%"));
+                                    """
+SELECT TOP 500 CreatedAt c0,ActorID c1,ActionType c2,TargetEntity c3,TargetID c4,
+ CASE WHEN TargetEntity IN ('members','moderators','withdrawals','refunds','escrow') THEN Details
+ WHEN ActionType='SETTLEMENT_BATCH' THEN JSON_VALUE(CASE WHEN ISJSON(Details)=1 THEN Details END,'$.reason')
+ WHEN ActionType='EXPORT' THEN Details END c5
+FROM AuditLogs WHERE ActionType LIKE ?
+AND (NULLIF(?,'') IS NULL OR CreatedAt>=DATEADD(hour,-7,CAST(NULLIF(?,'') AS datetime2)))
+AND (NULLIF(?,'') IS NULL OR CreatedAt<DATEADD(hour,17,CAST(NULLIF(?,'') AS datetime2)))
+ORDER BY LogID DESC
+""",
+                                    "%" + d.s("actionType") + "%",
+                                    d.s("from"),
+                                    d.s("from"),
+                                    d.s("to"),
+                                    d.s("to")));
             case "games" ->
                     table(
                             d,
@@ -162,7 +177,9 @@ FROM Disputes d JOIN Events e ON d.EventID=e.EventID WHERE
                             "Request|Host|USD|Status",
                             d.rows(
                                     """
-SELECT PayoutID id,PayoutID c0,HostID c1,Amount c2,Status c3,Status status,IIF(Status='PENDING','APPROVE,REJECT','') choices FROM PayoutRequests
+SELECT PayoutID id,PayoutID c0,HostID c1,Amount c2,Status c3,Status status,CASE WHEN Status='PENDING' THEN 'APPROVE,REJECT,MARK_UNKNOWN'
+ WHEN Status='PROCESSING' THEN 'CONFIRM_PAID,CONFIRM_FAILED' ELSE '' END choices,
+ ReviewNote details FROM PayoutRequests ORDER BY PayoutID DESC
 """));
             case "escrow", "refunds" -> Finance.list(d, v);
             case "report" -> Reports.read(d);
@@ -376,6 +393,17 @@ WHERE DisputeID=?
                         id);
                 break;
             case "withdrawals":
+                check(
+                        !d.one(
+                                        "SELECT PayoutID id FROM PayoutRequests WITH(UPDLOCK) WHERE"
+                                                + " PayoutID=? AND Status=?",
+                                        id,
+                                        d.required("version", 24))
+                                .isEmpty());
+                if (d.s("version").equals("PROCESSING"))
+                    check(Set.of("CONFIRM_PAID", "CONFIRM_FAILED").contains(action));
+                Finance.decide(d, view, id, action);
+                break;
             case "refunds":
             case "escrow":
                 Finance.decide(d, view, id, action);

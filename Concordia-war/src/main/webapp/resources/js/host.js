@@ -79,6 +79,11 @@ actions.coverChoice = (i) => {
 changes.bannerFile = (input) => {
   const file = input.files[0];
   if (!file) return;
+  if (file.size > 3 * 1024 * 1024) {
+    input.setCustomValidity('Choose an image no larger than 3 MiB.');
+    input.reportValidity();
+    return;
+  }
   const image = new Image(),
     url = URL.createObjectURL(file);
   image.onerror = () => {
@@ -134,7 +139,7 @@ export function rememberDraft() {
 export function mountCreator() {
   const f = draft();
   if (!supportsRequests) {
-    $('.admission-options', f)?.remove();
+    $('.admission-options', f.title.form)?.remove();
   }
   if (
     location.hash.startsWith('#/host/edit/') &&
@@ -400,9 +405,9 @@ forms.event = (form) => {
         actions.navigate('member/events');
       }
       toast(response.status === 'PUBLISHED' ? 'Event published.' : 'Event sent for review.');
-    } catch {
+    } catch (error) {
       $('.feedback', dialog).textContent =
-        'Submission could not be confirmed. Check Hosting before trying again.';
+        error.reason || 'Submission could not be confirmed. Check Hosting before trying again.';
       button.disabled = false;
     }
   };

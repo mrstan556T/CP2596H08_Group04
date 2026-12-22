@@ -7,7 +7,7 @@ const day = local({ month: 'short', day: 'numeric' }),
   date = local({ weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
   time = local({ hour: 'numeric', minute: '2-digit' });
 const foot = () => $('#home-footer').innerHTML;
-const cover = (e) => esc(e.bannerUrl || 'resources/assets/2.jpg');
+const cover = (e) => e.bannerUrl ? `src="${esc(e.bannerUrl)}"` : 'hidden';
 function brandHero(hasEvents) {
   const staff = roleHome() && !roleHome().startsWith('member/');
   const hero = $('#home-hero').content.firstElementChild.cloneNode(true);
@@ -35,7 +35,7 @@ function spotlight(lead, items, heading) {
  <h2>Featured event</h2>
  <article>
  <a href="${eventLink(lead)}" class="playbill">
- <img src="${cover(lead)}" alt="" loading="lazy">
+ <img ${cover(lead)} alt="" loading="lazy">
  <span class="spot-tag">${esc(lead.category || 'Event')}</span>
  <div class="spot-copy">
  <time datetime="${esc(lead.startDate)}">${when(lead)}</time>
@@ -51,7 +51,7 @@ function spotlight(lead, items, heading) {
  <div class="spot-list">${items
    .map(
      (e) => `<a href="${eventLink(e)}">
- <img src="${cover(e)}" alt="" loading="lazy">
+ <img ${cover(e)} alt="" loading="lazy">
  <div><time datetime="${esc(e.startDate)}">${day.format(e.start)}${e.dateOnly ? '' : ' · ' + time.format(e.start)}</time>
  <h3>${esc(e.title)}</h3><span>${esc(locationOf(e))}</span></div>${icon('arrow-up-right', 21)}</a>`,
    )
@@ -78,7 +78,7 @@ function edition(picks) {
    topics.length
      ? `<section class="district">
  <div class="city-head"><h2>Browse by category</h2></div>
- <div class="districts">${topics.map(({ id, name, count, event, symbol }) => btn(`<img loading="lazy" src="${cover(event)}" alt=""><span>${icon(symbol, 23)} ${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 32)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
+ <div class="districts">${topics.map(({ id, name, count, event, symbol }) => btn(`<img loading="lazy" ${cover(event)} alt=""><span>${icon(symbol, 23)} ${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 32)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
      : ''
  }
  ${
@@ -86,11 +86,11 @@ function edition(picks) {
      ? `<section class="night-list">
  <div class="city-head"><h2>More dates to explore</h2>${events.length > 1 ? btn(icon('shuffle', 20) + 'Pick for me', 'cityShuffle', '', 'city-random') : ''}</div>
  <div class="night-program">
- <div class="night-frame">${events.map((e, i) => `<img alt="" loading="lazy" src="${cover(e)}" class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
+ <div class="night-frame">${events.map((e, i) => `<img alt="" loading="lazy" ${cover(e)} class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
  <div class="night-rows">${events
    .map(
      (e, i) => `<a href="#/events/${encodeURIComponent(e.id)}" class="${i ? '' : 'selected'}">
- <img alt="" loading="lazy" src="${cover(e)}"><time datetime="${esc(e.startDate)}">${day.format(e.start)}</time><span><strong>${esc(e.title)}</strong><small>${esc(e.place)}</small></span>${icon('arrow-up-right', 24)}</a>`,
+ <img alt="" loading="lazy" ${cover(e)}><time datetime="${esc(e.startDate)}">${day.format(e.start)}</time><span><strong>${esc(e.title)}</strong><small>${esc(e.place)}</small></span>${icon('arrow-up-right', 24)}</a>`,
    )
    .join('')}</div></div></section>`
      : ''

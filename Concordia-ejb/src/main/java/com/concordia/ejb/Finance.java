@@ -120,6 +120,79 @@ WHERE m.RequestKey=? AND m.OperationType='RESERVE_FUND'
         return json("status", "POSTED", "auditId", log.getInt("id"));
     }
 
+    // One transaction per bounded batch. A retry must present the same ticket/amount pairs.
+    static JsonObject batch(Db d) throws Exception {
+        d.allow("ADMIN");
+        String batchKey = key(d.s("requestKey"));
+        String reason = d.required("reason", 300);
+        var items = d.input.getJsonArray("items");
+        check(items != null && !items.isEmpty() && items.size() <= 50);
+        var amounts = new java.util.TreeMap<Integer, Long>();
+        long sum = 0;
+        for (var item : items.getValuesAs(JsonObject.class)) {
+            int ticket = item.getJsonNumber("id").intValueExact();
+            long amount = item.getJsonNumber("amountCents").longValueExact();
+            check(ticket > 0 && amount > 0 && amounts.put(ticket, amount) == null);
+            sum = Math.addExact(sum, amount);
+        }
+        String fingerprint =
+                Identity.B64.encodeToString(Identity.digest(amounts.toString() + "|" + reason));
+        var prior =
+                d.one(
+                        """
+SELECT TOP 1 LogID id,ActorID actor,JSON_VALUE(CASE WHEN ISJSON(Details)=1 THEN Details END,'$.fingerprint') fingerprint
+FROM AuditLogs WITH(UPDLOCK,HOLDLOCK) WHERE ActionType='SETTLEMENT_BATCH'
+ AND JSON_VALUE(CASE WHEN ISJSON(Details)=1 THEN Details ELSE '{}' END,'$.key')=?
+""",
+                        batchKey);
+        int audit;
+        if (!prior.isEmpty()) {
+            check(
+                    prior.getInt("actor") == d.uid
+                            && fingerprint.equals(prior.getString("fingerprint")));
+            audit = prior.getInt("id");
+        } else {
+            audit =
+                    d.one(
+                                    """
+INSERT AuditLogs(ActorID,ActionType,TargetEntity,Details) OUTPUT INSERTED.LogID id
+VALUES(?,'SETTLEMENT_BATCH','Tickets',?)
+""",
+                                    d.uid,
+                                    json(
+                                                    "key",
+                                                    batchKey,
+                                                    "fingerprint",
+                                                    fingerprint,
+                                                    "reason",
+                                                    reason,
+                                                    "count",
+                                                    items.size(),
+                                                    "totalCents",
+                                                    sum)
+                                            .toString())
+                            .getInt("id");
+            for (var entry : amounts.entrySet()) {
+                int ticket = entry.getKey();
+                var item =
+                        new Db(
+                                d.connection,
+                                json("amountCents", entry.getValue(), "reason", reason),
+                                d.uid,
+                                d.role);
+                decide(item, "escrow", ticket, "RELEASE", batchKey);
+                d.update(
+                        "INSERT AuditLogs(ActorID,ActionType,TargetEntity,TargetID,Details)"
+                                + " VALUES(?,'RELEASE','Tickets',?,?)",
+                        d.uid,
+                        ticket,
+                        "Batch " + audit);
+            }
+        }
+        return json(
+                "status", "POSTED", "auditId", audit, "count", items.size(), "amountCents", sum);
+    }
+
     static JsonObject list(Db d, String view) throws Exception {
         if (view.equals("escrow"))
             return Records.table(
@@ -138,8 +211,23 @@ FROM Events e JOIN Tickets t ON e.EventID=t.EventID
     }
 
     static void decide(Db d, String view, int id, String action) throws Exception {
+        decide(d, view, id, action, null);
+    }
+
+    private static void decide(Db d, String view, int id, String action, String batchKey)
+            throws Exception {
         d.allow("ADMIN");
         if (view.equals("withdrawals")) {
+            if (action.equals("CONFIRM_PAID") || action.equals("CONFIRM_FAILED")) {
+                check(
+                        !d.one(
+                                        "SELECT PayoutID id FROM PayoutRequests WITH(UPDLOCK) WHERE"
+                                                + " PayoutID=? AND Status='PROCESSING'",
+                                        id)
+                                .isEmpty());
+                finishPayout(d, id, action.equals("CONFIRM_PAID") ? "APPROVE" : "REJECT", false);
+                return;
+            }
             if (action.equals("MARK_UNKNOWN")) {
                 check(
                         d.update(
@@ -168,10 +256,22 @@ FROM Events e JOIN Tickets t ON e.EventID=t.EventID
                                 + " WHERE t.TicketID=? AND "
                                 + ELIGIBLE,
                         id);
+        check(!ticket.isEmpty());
         var amount = money(ticket, "held");
         check(amount.signum() > 0 && cents(amount) == Long.parseLong(d.s("amountCents")));
         int host = ticket.getInt("host");
-        var tx = operation(d, UUID.randomUUID().toString(), "ESCROW_RELEASE", amount, id);
+        String releaseKey =
+                UUID.nameUUIDFromBytes(
+                                ("concordia:escrow:" + id)
+                                        .getBytes(java.nio.charset.StandardCharsets.UTF_8))
+                        .toString();
+        var tx = operation(d, releaseKey, "ESCROW_RELEASE", amount, id);
+        String batch = batchKey == null ? releaseKey : batchKey;
+        d.update(
+                "UPDATE MoneyOperations SET BatchKey=?,Reason=LEFT(?,250) WHERE OperationID=?",
+                batch,
+                d.s("reason"),
+                tx);
         check(
                 d.update(
                                 "UPDATE Users SET WalletAvailable+=?,Withdrawable+=?,WalletEscrow-="

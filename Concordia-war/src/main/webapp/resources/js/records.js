@@ -23,7 +23,10 @@ const choices = {
     SUSPEND: 'Suspend',
     RESTORE: 'Restore',
   },
-  withdrawals: { APPROVE: 'Approve request', REJECT: 'Reject request' },
+  withdrawals: {
+    APPROVE: 'Approve request', REJECT: 'Reject request', MARK_UNKNOWN: 'Hold for reconciliation',
+    CONFIRM_PAID: 'Reconciled as paid', CONFIRM_FAILED: 'Reconciled as failed · restore funds',
+  },
   milestones: { PUBLISH: 'Publish locked milestone' },
   games: { PUBLISH: 'Publish game' },
   offers: { PUBLISH: 'Publish locked terms', ARCHIVE: 'Archive', RESTORE: 'Restore' },
@@ -73,12 +76,16 @@ async function refresh(root) {
     const allowed = rows.map((row) =>
       (row.actions || []).filter((a) => Object.hasOwn(choices[key] || {}, a) && eligible(key, a, row)),
     );
+    const batch = key === 'escrow' && allowed.some((a) => a.includes('RELEASE'));
     const actionable = allowed.some((a) => a.length);
     const headers = columns.map(esc);
+    if (batch) headers.push('Batch');
     if (actionable) headers.push('');
     const cells = rows.map((row, i) => {
       if (row.cells.length !== columns.length) throw new Error();
       const values = row.cells.map(esc);
+      if (batch) values.push(allowed[i].includes('RELEASE')
+        ? `<input type="checkbox" data-release="${i}" aria-label="Release ticket ${esc(row.id)}">` : '');
       if (actionable) values.push(allowed[i].length ? btn('Review', 'recordReview', i) : '');
       return values;
     });
@@ -89,6 +96,8 @@ async function refresh(root) {
     root.innerHTML =
       (response.global ? '<p>All-time totals. Event filters apply to event reports only.</p>' : '') +
       table(headers, cells);
+    if (batch) mountSettlement(root, rows);
+    if (key === 'report' && rows.length && params.zone === 'admin') reportChart(root, response);
     if (key === 'report' && rows.length && params.zone !== 'member') {
       const download = document.createElement('button');
       download.textContent = 'Download report';
@@ -116,7 +125,7 @@ async function refresh(root) {
                 (v) =>
                   '"' +
                   String(v ?? '')
-                    .replace(/^[=+@-]/, "'$&")
+                    .replace(/^[\s]*[=+@-]/, "'$&")
                     .replaceAll('"', '""') +
                   '"',
               )
@@ -151,8 +160,8 @@ function review(root, row, allowed) {
   const d = modal(
     'Review record',
     `<strong>${esc(row.cells[0])}</strong><p>${esc(row.details)}</p><p>${esc(summary(view, row))}</p><p>${esc(row.evidenceSummary)}</p>${(row.history || []).map((h) => '<p>' + esc(h.reason) + '</p>').join('')}<form method="post" class="stack">
- <label>Decision<select required name="decision"><option value="">Choose an action</option>${allowed.map((k) => `<option value="${k}">${choices[view][k]}</option>`).join('')}</select></label>
- ${area('Reason', 'reason', '', 'required maxlength="1500"')}<button class="primary" type="submit">Confirm decision</button><p class="feedback" role="status"></p></form>`,
+ <label>Decision<select required name="decision"><option value="">Choose an action</option>${allowed.map((k) => `<option value="${k}">${view === 'refunds' && k === 'RECONCILE' && row.unknownOutcome ? 'Confirmed not posted · retry' : choices[view][k]}</option>`).join('')}</select></label>
+ ${area('Reason', 'reason', '', 'required maxlength="300"')}<button class="primary" type="submit">Confirm decision</button><p class="feedback" role="status"></p></form>`,
   );
   for (const appeal of [false, true]) {
     if (!(appeal ? row.hasAppealEvidence : row.hasEvidence)) continue;
@@ -193,6 +202,10 @@ function review(root, row, allowed) {
           : view === 'escrow'
             ? { amountCents: row.clearedCents }
             : {}),
+        ...(view === 'withdrawals' && row.status === 'PROCESSING'
+          ? {confirmedOutcome: f.elements.decision.value === 'CONFIRM_PAID' ? 'PAID' : 'FAILED'} : {}),
+        ...(view === 'refunds' && row.unknownOutcome && f.elements.decision.value === 'RECONCILE'
+          ? {confirmedOutcome: 'NOT_POSTED', operationId: row.operationId} : {}),
         id: row.id,
         version: row.version,
         decision: f.elements.decision.value,
@@ -253,10 +266,70 @@ function eligible(view, action, row) {
   return true;
 }
 function summary(view, r) {
-  const next = r.holdReason || r.nextAction || r.nextOwner || '';
+  const next = r.unknownOutcome ? 'Verify operation ' + r.operationId + ' before retrying' : r.holdReason || r.nextAction || r.nextOwner || '';
   if (view === 'refunds')
     return `Entitled ${usd(r.entitlementCents)} · Pending ${usd(r.pendingCents)} · Posted ${usd(r.postedCents)} · ${r.source || 'Unfunded'} · ${refundLimit(r) ? 'Available ' + usd(refundLimit(r)) : 'On hold'} · ${next}`;
   if (view === 'escrow')
     return `${releasable(r) ? 'Cleared ' + usd(r.clearedCents) : 'Release blocked'} · ${next}`;
   return next;
+}
+
+function mountSettlement(root, rows) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'primary';
+  const selected = () => $$('[data-release]:checked', root).map((el) => rows[Number(el.dataset.release)]);
+  const total = (list) => usd(list.reduce((n, item) => n + item.clearedCents, 0));
+  function update() {
+    const list = selected();
+    button.disabled = !list.length || list.length > 50;
+    button.textContent = list.length > 50 ? 'Choose up to 50 tickets' : `Review batch · ${list.length} · ${total(list)}`;
+  }
+  for (const c of $$('[data-release]', root)) c.onchange = update;
+  root.prepend(button);
+  update();
+  button.onclick = () => {
+    const list = selected();
+    const items = list.map(({id, clearedCents}) => ({id, amountCents: clearedCents}));
+    const requestKey = crypto.randomUUID();
+    const dialog = modal('Confirm escrow release',
+      `<p>${items.length} tickets · ${total(list)}. All holds will be checked again.</p>
+       <p>Ticket IDs · ${items.map((v) => esc(v.id)).join(', ')}</p>
+       <form class="stack">${area('Reason','reason','','required maxlength="300"')}
+       <button class="primary" type="submit">Release funds</button><p class="feedback" role="status"></p></form>`);
+    const form = $('form', dialog);
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      const submit = $('button',form);
+      if (submit.disabled) return;
+      submit.disabled = true;
+      form.elements.reason.readOnly = true;
+      try {
+        const receipt = await request('settlement.confirm', {requestKey,items,reason:form.elements.reason.value.trim()});
+        if (receipt.status !== 'POSTED' || receipt.count !== items.length) throw Error();
+        dialog.close();
+        toast('Released · Audit reference ' + receipt.auditId);
+        if (root.isConnected) refresh(root);
+      } catch {
+        $('.feedback',form).textContent = 'Release unconfirmed. Retry the same batch or close and refresh to check holds.';
+        submit.disabled = false;
+      }
+    };
+  };
+}
+
+function reportChart(root, {reportId,columns,rows}) {
+  const series = {
+    'Sales and platform fees': [1,2,3,4], 'Account growth': [1], 'Account status': [1],
+    'Wallet balances by status': [2,3,4], 'Payout rate': [2],
+  }[reportId];
+  if (!series) return;
+  const grouped = series.length > 1;
+  const bars = grouped
+    ? series.map((i) => [columns[i], rows.reduce((sum, r) => sum + Number(r.cells[i]), 0)])
+    : rows.map(({cells}) => [cells[0], Number(cells[series[0]])]);
+  const peak = Math.max(1,...bars.map(([,value]) => Math.abs(value)));
+  root.insertAdjacentHTML('afterbegin', `<figure class="stack"><figcaption>${esc(grouped ? reportId : columns[series[0]])}</figcaption>${bars.map(([label,value]) =>
+    `<div><div class="between"><span>${esc(label)}</span><strong>${esc(value.toLocaleString('en-US',{maximumFractionDigits:2}))}${reportId === 'Payout rate' ? '%' : ''}</strong></div>
+    <progress style="width:100%" max="${peak}" value="${Math.abs(value)}" aria-label="${esc(label)}"></progress></div>`).join('')}</figure>`);
 }

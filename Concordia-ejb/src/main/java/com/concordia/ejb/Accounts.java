@@ -89,11 +89,14 @@ FROM Disputes d WHERE d.DisputeID=? AND ((?='ADMIN' AND d.Status IN ('ESCALATED'
                     return json("auditId", audit, "scope", "MINIMAL_ROSTER");
                 }
                 d.allow("ADMIN", "MODERATOR");
+                var report = Reports.read(d);
+                check(report.getString("reportId").equals(d.required("reportId", 100)));
                 var log =
                         d.one(
-                                "INSERT AuditLogs(ActorID,ActionType,TargetEntity) OUTPUT"
-                                        + " INSERTED.LogID id VALUES(?,'EXPORT','Reports')",
-                                uid);
+                                "INSERT AuditLogs(ActorID,ActionType,TargetEntity,Details) OUTPUT"
+                                        + " INSERTED.LogID id VALUES(?,'EXPORT','Reports',?)",
+                                uid,
+                                report.getString("reportId"));
                 return json("auditId", log.getInt("id"), "scope", "AGGREGATE");
             case "accounts.invite":
                 d.allow("ADMIN");
@@ -161,6 +164,9 @@ FROM Disputes d WHERE d.DisputeID=? AND ((?='ADMIN' AND d.Status IN ('ESCALATED'
 SELECT Username username,FullName fullName,AvatarUrl avatarUrl,Email email,Phone phone,
 AccountStatus accountStatus,CONVERT(bit,IIF(HostVerificationStatus='VERIFIED',1,0)) paidHostVerified,
 NULLIF(HostVerificationStatus,'NONE') paidHostStatus, UserID version,
+CASE WHEN HostVerificationStatus IN ('REJECTED','REVOKED') THEN
+ (SELECT TOP 1 Details FROM AuditLogs WHERE TargetEntity='members' AND TargetID=Users.UserID AND ActionType IN ('REJECT_HOST','REVOKE_HOST') ORDER BY LogID DESC) END paidHostReason,
+CONVERT(bit,IIF(AccountStatus<>'ACTIVE',1,0)) salesRestricted,
 CONVERT(bit,IIF(AccountStatus='RESTRICTED',1,0)) restricted FROM Users WHERE UserID=?
 """,
                         uid);
@@ -171,7 +177,7 @@ CONVERT(bit,IIF(AccountStatus='RESTRICTED',1,0)) restricted FROM Users WHERE Use
                                 + " WHERE UserID=?",
                         d.required("fullName", 100),
                         d.s("username"),
-                        Media.save(d.s("avatarFile")),
+                        Media.avatar(d.s("avatarFile"), uid),
                         uid);
                 return status("SAVED");
             case "profile.passwordChallenge":
@@ -347,19 +353,37 @@ WHERE n.UserID=? AND n.Channel='IN_APP' AND n.DueAt<=SYSUTCDATETIME() ORDER BY n
                 var date = utc(d.s("effectiveAt"));
                 check(date.isAfter(now()));
                 d.required("reason", 1000);
-                d.update(
-                        "INSERT PolicyVersions(ApprovedBy,TermsJson,CreatedAt,EffectiveAt)"
-                                + " VALUES(?,?,GETUTCDATE(),?)",
-                        uid,
-                        d.input.toString(),
-                        date);
-                d.audit(
-                        op,
-                        "PolicyVersions",
+                var terms = Json.createObjectBuilder();
+                for (String field :
+                        List.of(
+                                "minCommissionFloor",
+                                "defaultCommission",
+                                "refundEarlyPct",
+                                "refundStandardPct",
+                                "refundLatePct",
+                                "escrowHoldHours",
+                                "maxMiniGameRewardPerPlay",
+                                "dailyCheckinCoins",
+                                "tierBronzeBonusCoins",
+                                "tierSilverBonusCoins",
+                                "tierGoldBonusCoins",
+                                "tierDiamondBonusCoins")) {
+                    var number = new java.math.BigDecimal(d.s(field));
+                    check(number.scale() <= 2 && number.scale() >= 0);
+                    terms.add(field, number);
+                }
+                terms.add("reason", d.required("reason", 1000));
+                int version =
                         d.one(
-                                        "SELECT TOP 1 VersionID id FROM PolicyVersions ORDER BY"
-                                                + " VersionID DESC")
-                                .getInt("id"));
+                                        "INSERT"
+                                            + " PolicyVersions(ApprovedBy,TermsJson,CreatedAt,EffectiveAt)"
+                                            + " OUTPUT inserted.VersionID id"
+                                            + " VALUES(?,?,SYSUTCDATETIME(),?)",
+                                        uid,
+                                        terms.build().toString(),
+                                        date)
+                                .getInt("id");
+                d.audit(op, "PolicyVersions", version);
                 return status("SAVED");
             case "support.list":
                 d.allow("MEMBER");
@@ -407,7 +431,7 @@ AND NOT EXISTS(SELECT 1 FROM MoneyOperations WHERE TicketID=t.TicketID AND Statu
                 d.allow("MEMBER");
                 int target = d.id("target");
                 String type = d.s("supportType");
-                String evidence = Media.evidence(d.s("evidenceFile"));
+                String evidence = Media.evidence(d.s("evidenceFile"), uid);
                 d.one("SELECT UserID id FROM Users WITH(UPDLOCK) WHERE UserID=?", uid);
                 int changed =
                         switch (type) {
@@ -486,7 +510,7 @@ AND NOT EXISTS(SELECT 1 FROM Disputes x WHERE x.TicketID=t.TicketID AND x.Disput
                                         d.id("caseId"),
                                         uid)
                                 == 1);
-                String extra = Media.evidence(d.s("evidenceFile"));
+                String extra = Media.evidence(d.s("evidenceFile"), uid);
                 if (extra != null)
                     d.update(
                             "INSERT AuditLogs(ActorID,ActionType,TargetEntity,TargetID,Details)"

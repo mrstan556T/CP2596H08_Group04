@@ -34,7 +34,7 @@ const saved = (status, message) => (r, f) => {
     f.querySelector('[name=version]')?.remove();
     hydrateForms();
   }
-  if (['moderator', 'voucher', 'achievement', 'wheel', 'publishGame'].includes(f.dataset.form))
+  if (['policies', 'moderator', 'voucher', 'achievement', 'wheel', 'publishGame'].includes(f.dataset.form))
     mountRecords();
   toast(message);
 };

@@ -2,8 +2,8 @@ import { reviews, bindReviews, privateVenue } from './review-tools.js';
 
 import { registration } from './admission.js';
 import { bookmark, bookmarked } from './collection.js';
-import { $, $$, actions, ib, toast, btn, esc, icon, img, modal, paint, select } from './ui.js';
-import { catalog, subjects, pricing, catalogError, retryCatalog } from './data.js';
+import { $, $$, actions, ib, toast, btn, esc, icon, modal, paint, select } from './ui.js';
+import { catalog, pricing, catalogError, retryCatalog } from './data.js';
 
 import { eventType, types } from './categories.js';
 
@@ -67,10 +67,9 @@ actions.findOnDate = (day) => {
 
 function imageFor(e) {
   const src = String(e.bannerUrl || '');
-  const fallback = subjects.find(([, name]) => name === e.category)?.[0] ?? 2;
   return src
-    ? `<img src="${esc(src)}" alt="" loading="lazy" data-backup="resources/assets/${fallback}.jpg">`
-    : img(fallback);
+    ? `<img src="${esc(src)}" alt="" loading="lazy">`
+    : '';
 }
 function categoryLabel(e) {
   return `<span data-event-type="${e.index}">${esc(eventType(e)?.name ?? e.category ?? 'Uncategorized')}</span>`;

@@ -19,6 +19,12 @@ final class Reports {
                     member
                             ? "Free and paid tickets"
                             : admin ? "Sales and platform fees" : "Moderation";
+        if (member
+                && !Set.of(
+                                "Free and paid tickets",
+                                "Occupancy",
+                                "Registrations, check-ins and no-shows")
+                        .contains(name)) throw new SecurityException();
         String filter = " WHERE 1=1";
         var args = new ArrayList<Object>();
         if (member) {
@@ -40,18 +46,17 @@ final class Reports {
         }
         String columns, query;
         String tickets =
-                " FROM Events e LEFT JOIN Tickets t ON e.EventID=t.EventID AND t.AdmissionStatus IN"
-                        + " ('VALID','ADMITTED','NO_SHOW','VOID')";
+                " FROM Events e LEFT JOIN Tickets t ON e.EventID=t.EventID AND EXISTS(SELECT 1 FROM"
+                        + " Bookings b WHERE b.BookingID=t.BookingID AND b.Status='CONFIRMED') AND"
+                        + " t.AdmissionStatus IN ('VALID','ADMITTED','NO_SHOW','VOID')";
         boolean global = false;
         switch (name) {
             case "Sales and platform fees" -> {
                 d.allow("ADMIN");
-                columns =
-                        "Event|GMV USD|Payments less refunds USD|Refunded USD|Net platform fees"
-                                + " USD";
+                columns = "Event|GMV USD|Paid USD|Refunded USD|Net platform fees" + " USD";
                 query =
                         """
-SELECT e.Title c0,COALESCE(SUM(t.OriginalPrice),0) c1,COALESCE(SUM(t.ActualPaid-t.RefundAmount),0) c2,
+SELECT e.Title c0,COALESCE(SUM(t.OriginalPrice),0) c1,COALESCE(SUM(t.ActualPaid),0) c2,
  COALESCE(SUM(t.RefundAmount),0) c3,COALESCE(SUM(f.net),0) c4
 """
                                 + tickets
@@ -226,7 +231,7 @@ OUTER APPLY(SELECT TOP 1 BookingID converted FROM Bookings WHERE BuyerID=f.UserI
 SELECT COALESCE(SUM(ActualPaid-RefundAmount),0) sales,
 (SELECT COALESCE(SUM(Amount),0) FROM MoneyLedger WHERE BucketType='PLATFORM' AND TicketID IS NOT NULL) fees,
 (SELECT COUNT(*) FROM Users) accounts,
-(SELECT COUNT(*) FROM PayoutRequests WHERE Status='PENDING') pending FROM Tickets
+(SELECT COUNT(*) FROM PayoutRequests WHERE Status IN ('PENDING','PROCESSING')) pending FROM Tickets t WHERE EXISTS(SELECT 1 FROM Bookings b WHERE b.BookingID=t.BookingID AND b.Status='CONFIRMED')
 """);
             result.add(
                     "totals",

@@ -43,8 +43,11 @@ let role, userId;
 export function localScope() {
   return role ? '.user.' + encodeURIComponent(userId) : '';
 }
-const localUser = (id) =>
-  id == null ? 'session.' + (crypto.randomUUID?.() || String(Math.random())) : 'id.' + id;
+const localUser = (id) => {
+  if (!role) return undefined;
+  if (!Number.isSafeInteger(id) || id < 1) throw Error('Missing authenticated user ID.');
+  return 'id.' + id;
+};
 
 export function roleHome() {
   return destinations[role];

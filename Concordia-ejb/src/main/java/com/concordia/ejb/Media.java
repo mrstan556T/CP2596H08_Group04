@@ -8,8 +8,23 @@ import java.util.*;
 
 /** Use a private Azure container. A container SAS never reaches the browser. */
 public final class Media {
+    private static final String FILE =
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpeg|png|webp)";
+
+    // Keep existing flat media URLs readable. Never accept a private path on the public route.
+    public static boolean publicName(String name) {
+        return name != null && name.matches("(?:(?:events|avatars)/[1-9][0-9]{0,9}/)?" + FILE);
+    }
+
+    static boolean publicPath(Object value) {
+        return value instanceof String path && path.startsWith("media/")
+                && publicName(path.substring(6));
+    }
+
     private static HttpRequest.Builder blob(String path) throws Exception {
-        Db.check(path.matches("(media|private)/[0-9a-f-]{36}[.](jpeg|png|webp)"));
+        Db.check(
+                publicPath(path)
+                        || path.matches("private/(?:evidence/[1-9][0-9]{0,9}/)?" + FILE));
         var config = Identity.config();
         return request(location(config, path));
     }
@@ -71,16 +86,21 @@ public final class Media {
         }
     }
 
-    static String evidence(String value) throws Exception {
-        return save(value, true);
+    static String evidence(String value, int userId) throws Exception {
+        return save(value, "private/evidence/", userId);
     }
 
-    static String save(String value) throws Exception {
-        return save(value, false);
+    static String avatar(String value, int userId) throws Exception {
+        return save(value, "media/avatars/", userId);
     }
 
-    private static String save(String value, boolean evidence) throws Exception {
+    static String banner(String value, int eventId) throws Exception {
+        return save(value, "media/events/", eventId);
+    }
+
+    private static String save(String value, String folder, int owner) throws Exception {
         if (value.isBlank()) return null;
+        Db.check(owner > 0);
         byte[] data = Base64.getDecoder().decode(value.substring(value.indexOf(',') + 1));
         Db.check(data.length > 12 && data.length <= 3145728);
         String ext;
@@ -89,7 +109,7 @@ public final class Media {
         else if (new String(data, 0, 4).equals("RIFF") && new String(data, 8, 4).equals("WEBP"))
             ext = "webp";
         else throw new IllegalArgumentException();
-        String path = (evidence ? "private/" : "media/") + UUID.randomUUID() + "." + ext;
+        String path = folder + owner + "/" + UUID.randomUUID() + "." + ext;
         upload(blob(path), ext, data);
         return path;
     }
@@ -102,8 +122,24 @@ public final class Media {
                         .PUT(HttpRequest.BodyPublishers.ofByteArray(data))
                         .build();
         try (var client = client()) {
-            if (client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode() != 201)
+            var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+            if (response.statusCode() != 201) {
+                // Never log the request URI, SAS or response body.
+                String code =
+                        response.headers()
+                                .firstValue("x-ms-error-code")
+                                .filter(v -> v.matches("[A-Za-z0-9]{1,64}"))
+                                .orElse("unknown");
+                System.getLogger("Concordia")
+                        .log(
+                                System.Logger.Level.WARNING,
+                                "Blob upload failed, HTTP {0}, Azure code {1}",
+                                response.statusCode(),
+                                code);
                 throw new Unavailable("Could not store this image.");
+            }
+        } catch (java.io.IOException failure) {
+            throw new Unavailable("Image storage is unreachable. Try again.");
         }
     }
 }

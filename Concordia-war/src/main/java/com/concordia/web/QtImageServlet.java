@@ -14,7 +14,7 @@ public class QtImageServlet extends HttpServlet {
     @Override
     protected void doGet(HttpServletRequest req, HttpServletResponse res) throws IOException {
         String path = req.getPathInfo();
-        if (path == null || !path.matches("/[a-f0-9-]{36}[.](jpeg|png|webp)")) {
+        if (path == null || !path.startsWith("/") || !Media.publicName(path.substring(1))) {
             res.sendError(404);
             return;
         }

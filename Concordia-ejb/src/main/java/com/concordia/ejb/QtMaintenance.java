@@ -43,7 +43,7 @@ public class QtMaintenance {
 
     @TransactionAttribute(TransactionAttributeType.REQUIRES_NEW)
     public void sweep() {
-        try (var c = source.getConnection()) {
+        try (var c = Db.azure(source)) {
             sweep(new Db(c, JsonValue.EMPTY_JSON_OBJECT, 0, "SYSTEM"));
         } catch (Exception failure) {
             context.setRollbackOnly();
@@ -120,7 +120,7 @@ FROM nextNotice n JOIN Users u ON u.UserID=n.UserID
 
     @TransactionAttribute(TransactionAttributeType.REQUIRES_NEW)
     public JsonObject lease() {
-        try (var c = source.getConnection()) {
+        try (var c = Db.azure(source)) {
             return lease(new Db(c, JsonValue.EMPTY_JSON_OBJECT, 0, "SYSTEM"));
         } catch (Exception e) {
             context.setRollbackOnly();
@@ -143,7 +143,7 @@ WHERE NoticeID=? AND Attempts=? AND SentAt IS NULL AND LeaseUntil IS NOT NULL
 
     @TransactionAttribute(TransactionAttributeType.REQUIRES_NEW)
     public void finish(int id, int attempt, boolean success) {
-        try (var c = source.getConnection()) {
+        try (var c = Db.azure(source)) {
             finish(new Db(c, JsonValue.EMPTY_JSON_OBJECT, 0, "SYSTEM"), id, attempt, success);
         } catch (Exception e) {
             context.setRollbackOnly();
