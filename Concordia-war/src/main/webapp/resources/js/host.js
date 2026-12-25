@@ -24,7 +24,36 @@ import {
 } from './ui.js';
 import { subjects } from './data.js';
 import './poster.js';
+import { cmsCanvasHtml, cmsInspectorHtml, mountCms, renderCmsReadOnly } from './cms.js';
 const dateValue = (date) => new Date(+date + 7 * 3600000).toISOString().slice(0, 16);
+const normalizeHexColor = (val, fallback = '#111111') => {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed))
+    return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`;
+  return fallback;
+};
+const getContrastColor = (hex) => {
+  const clean = normalizeHexColor(hex).slice(1);
+  const r = parseInt(clean.substring(0, 2), 16);
+  const g = parseInt(clean.substring(2, 4), 16);
+  const b = parseInt(clean.substring(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 155 ? '#0f172a' : '#ffffff';
+};
+const formatShortDate = (value) =>
+  new Date(value).toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+const formatWindow = (openVal, closeVal, fallbackText) => {
+  if (openVal && closeVal) return `${formatShortDate(openVal)} – ${formatShortDate(closeVal)}`;
+  if (openVal) return `From ${formatShortDate(openVal)}`;
+  if (closeVal) return `Until ${formatShortDate(closeVal)}`;
+  return fallbackText;
+};
 export function creator() {
   const start = new Date();
   start.setUTCHours(start.getUTCHours() + 2, 0, 0, 0);
@@ -33,34 +62,79 @@ export function creator() {
     btn(icon('image-down') + ' Export poster', 'posterStudio');
   return `${pageHeader('Create event', 'Step 1 of 2 · Complete the details, then review before submitting.', controls)}
  <form method="post" class="composer" data-form="event">
- <div class="cover-tools">
- <div class="draft-art">${img(2)}<small>CONCORDIA</small><strong id="printTitle">Event name</strong><span id="printDate"></span></div>
- <div class="cover-editor"><h2>Event cover</h2><div class="swatches">${[0, 1, 2, 3, 4, 6].map((i) => btn(img(subjects[i][0]), 'coverChoice', i, '', `aria-label="Cover ${subjects[i][1]}" aria-pressed="${!i}"`)).join('')}</div>
- <input name="coverKey" type="hidden" value="2">
- <input name="priceLocked" type="hidden"><input name="revisionId" type="hidden"><input name="revisionVersion" type="hidden">
- <label class="file-choice">${icon('image-plus')} Upload cover image<input type="file" name="bannerFile" accept="image/jpeg,image/png,image/webp"></label>
-</div></div>
-<div class="write-event stack">${draftTools()}
- <fieldset class="stack"><legend>Event details</legend><input name="title" aria-label="Event name" placeholder="Event name" required maxlength="150">
- ${categoryField()}</fieldset>
- <fieldset class="dates"><legend>Date and time</legend>${field('Starts', 'startDate', dateValue(start), 'datetime-local')}${field('Ends', 'endDate', dateValue(+start + 3600000), 'datetime-local')}<small>${icon('globe', 15)} Vietnam time · GMT+7</small></fieldset>
- <fieldset class="dates"><legend>Sale and admission windows</legend>${[
-   ['Sale opens', 'saleStart'],
-   ['Sale closes', 'saleEnd'],
-   ['Doors open', 'checkinStart'],
-   ['Admission closes', 'checkinEnd'],
- ]
-   .map(([title, key]) => field(title, key, '', 'datetime-local', ''))
-   .join('')}</fieldset>
- <fieldset class="stack"><legend>Location and description</legend>${field('Venue', 'venue', '', 'text', 'required maxlength="200" placeholder="Venue name and address"')}
- ${toggle('Reveal address only after booking', 'hideVenue')}
- <div class="description-field">${area('About', 'description', '', 'required placeholder="What can guests expect?"')}${btn(icon('wand-sparkles', 16) + ' Write with AI', 'idea', '', 'plain')}</div>
- </fieldset><fieldset class="stack"><legend>Tickets</legend>
- <div class="grid">${select('Ticket type', 'pricingType', ['Free', 'Paid'])}${field('Capacity', 'maxCapacity', '', 'number', 'required min="1" placeholder="Guests"')}</div>
- <div class="admission-options">${toggle('Open a waitlist when full', 'waitlistEnabled')}${toggle('Require organizer approval', 'requiresApproval')}</div>
- <div class="grid" id="paid" hidden><p id="paid-status">Paid hosts must be verified by Management before submission.</p>${field('Ticket price (simulated USD)', 'ticketPrice', '', 'number', 'disabled required min="0.01" step="0.01"')}${select('Platform fee voucher', 'userVoucherId', ['None'], 0, 'disabled')}</div>
- </fieldset>${area('Ticket and refund terms', 'terms', '', 'maxlength="1500"')}
- ${btn('Save draft', 'saveDraft')}<button type="submit" class="primary">Review event ${icon('arrow-up-right')}</button><p class="feedback" role="status"></p></div> </form>`;
+ <div class="hero-stage-col">
+  <section class="event-hero" id="eventHero" aria-label="Event hero preview">
+   <div class="event-hero-bar">
+    <span id="heroModeBadge">Create event</span>
+    <span class="event-hero-category" id="printCategory">Category</span>
+   </div>
+   <div class="draft-art event-hero-banner">${img(2)}</div>
+   <div class="event-hero-body">
+    <div class="event-hero-meta">
+     <span class="event-hero-meta-item">${icon('calendar', 15)}<span id="printDate"></span></span>
+     <span class="event-hero-meta-item">${icon('map-pin', 15)}<span id="printVenue">Venue to be announced</span></span>
+    </div>
+    <strong id="printTitle">Event name</strong>
+    <p id="printDescription" class="event-hero-desc">Short event summary will appear here.</p>
+   </div>
+   <div class="event-hero-stats">
+    <div class="event-hero-stat">
+     ${icon('ticket', 18)}
+     <div><small>Admission</small><strong id="printAdmission">Free</strong></div>
+    </div>
+    <div class="event-hero-stat">
+     ${icon('users', 18)}
+     <div><small>Capacity</small><strong id="printCapacity">Not set</strong></div>
+    </div>
+    <div class="event-hero-stat">
+     ${icon('clock', 18)}
+     <div><small>Ticket sales</small><strong id="printSalesWindow">Immediate – Event start</strong></div>
+    </div>
+    <div class="event-hero-stat">
+     ${icon('qr-code', 18)}
+     <div><small>Check-in</small><strong id="printCheckinWindow">1h before – Event end</strong></div>
+    </div>
+   </div>
+  </section>
+  ${cmsCanvasHtml()}
+  <input name="contentBlocks" type="hidden" value="[]">
+ </div>
+ <div class="write-event stack">
+  <div class="toolbar-head">
+   <h2 class="toolbar-title">Event settings</h2>
+  </div>
+  <fieldset class="stack cover-editor"><legend>Hero appearance</legend>
+   <div class="swatches">${[0, 1, 2, 3, 4, 6].map((i) => btn(img(subjects[i][0]), 'coverChoice', i, '', `aria-label="Cover ${subjects[i][1]}" aria-pressed="${!i}"`)).join('')}</div>
+   <input name="coverKey" type="hidden" value="2">
+   <input name="priceLocked" type="hidden"><input name="revisionId" type="hidden"><input name="revisionVersion" type="hidden">
+   <label class="file-choice">${icon('image-plus', 15)} Upload banner<input type="file" name="bannerFile" accept="image/jpeg,image/png,image/webp"></label>
+  </fieldset>
+  <fieldset class="stack"><legend>Event details</legend>${field('Event name', 'title', '', 'text', 'placeholder="Event name" required maxlength="150"')}
+  <div class="details-row">${categoryField()}<label class="theme-color-field"><span>Theme color</span><span class="theme-color-control"><input type="color" data-color-picker="themeColor" value="#111111" aria-label="Pick hero theme color"><input type="text" name="themeColor" value="#111111" maxlength="7" placeholder="#111111" aria-label="Hero theme hex color"></span></label></div></fieldset>
+  <fieldset class="dates"><legend>Date and time</legend>${field('Starts', 'startDate', dateValue(start), 'datetime-local')}${field('Ends', 'endDate', dateValue(+start + 3600000), 'datetime-local')}<small>${icon('globe', 15)} Vietnam time · GMT+7</small></fieldset>
+  <fieldset class="dates"><legend>Sale and admission windows</legend>${[
+    ['Sale opens', 'saleStart'],
+    ['Sale closes', 'saleEnd'],
+    ['Doors open', 'checkinStart'],
+    ['Admission closes', 'checkinEnd'],
+  ]
+    .map(([title, key]) => field(title, key, '', 'datetime-local', ''))
+    .join('')}</fieldset>
+  <fieldset class="stack location-summary"><legend>Location and summary</legend>${field('Venue', 'venue', '', 'text', 'required maxlength="200" placeholder="Venue name and address"')}
+  ${toggle('Reveal address only after booking', 'hideVenue')}
+  <div class="description-field">${area('Short summary', 'description', '', 'required placeholder="What can guests expect?"')}</div>
+  </fieldset>
+  <fieldset class="stack"><legend>Tickets</legend>
+   <div class="grid">${select('Ticket type', 'pricingType', ['Free', 'Paid'])}${field('Capacity', 'maxCapacity', '', 'number', 'required min="1" placeholder="Guests"')}</div>
+   <div class="admission-options">${toggle('Open a waitlist when full', 'waitlistEnabled')}${toggle('Require organizer approval', 'requiresApproval')}</div>
+   <div class="grid" id="paid" hidden><p id="paid-status">Paid hosts must be verified by Management before submission.</p>${field('Ticket price, USD', 'ticketPrice', '', 'number', 'disabled required min="0.01" step="0.01"')}${select('Platform fee voucher', 'userVoucherId', ['None'], 0, 'disabled')}</div>
+   ${area('Ticket and refund terms', 'terms', '', 'maxlength="1500"')}
+  </fieldset>
+  <fieldset class="stack cms-sidebar-section"><legend>Content builder</legend>
+   ${cmsInspectorHtml()}
+  </fieldset>
+  <p class="feedback" role="status"></p>
+ </div></form>`;
 }
 const draft = () => $('[data-form=event]').elements;
 function setCover(src) {
@@ -73,14 +147,16 @@ actions.coverChoice = (i) => {
   draft().bannerFile.value = '';
   draft().coverKey.value = subjects[i][0];
   delete draft().title.form.dataset.submissionId;
-  $('.draft-status').textContent = 'Unsaved changes on this device';
+  const status = $('.draft-status');
+  if (status) status.textContent = 'Unsaved changes on this device';
   setCover('resources/assets/' + subjects[i][0] + '.jpg');
 };
 changes.bannerFile = (input) => {
   const file = input.files[0];
   if (!file) return;
-  if (file.size > 3 * 1024 * 1024) {
-    input.setCustomValidity('Choose an image no larger than 3 MiB.');
+  input.setCustomValidity('');
+  if (file.size > 10 * 1024 * 1024) {
+    input.setCustomValidity('Choose an image no larger than 10 MiB.');
     input.reportValidity();
     return;
   }
@@ -116,9 +192,11 @@ actions.idea = () =>
   );
 actions.previewDraft = () => {
   const f = draft();
+  const bg = normalizeHexColor(f.themeColor?.value);
+  const ink = getContrastColor(bg);
   modal(
     'Preview',
-    `<img class="cover" src="${esc($('.draft-art img').src)}" alt=""><h2>${esc(f.title.value) || 'Event name'}</h2>${f.categoryId.value ? '<small>' + esc(f.categoryId.selectedOptions[0].text) + '</small>' : ''}<p>${esc($('#printDate').textContent)} – ${f.endDate.value ? esc(new Date(f.endDate.value).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })) : 'End time not set'}</p><b>${f.hideVenue.checked ? 'Private location' : esc(f.venue.value) || 'Venue to be announced'}</b><p>${esc(f.description.value)}</p><b>${+f.pricingType.value ? (f.ticketPrice.value ? Number(f.ticketPrice.value).toLocaleString('en-US') + ' USD' : 'Price not set') : 'Free'} · ${esc(f.maxCapacity.value) || '—'} spots</b>`,
+    `<div style="background:${bg};color:${ink};border-radius:12px;overflow:hidden;margin-bottom:14px"><img class="cover" src="${esc($('.draft-art img').src)}" alt="" style="border-radius:0;margin:0"><div style="padding:16px 18px"><small style="color:${ink};opacity:0.8">${esc(f.categoryId.value ? f.categoryId.selectedOptions[0].text : 'Category')}</small><h2 style="color:${ink};margin:4px 0 6px">${esc(f.title.value) || 'Event name'}</h2><p style="color:${ink};opacity:0.9;margin:0">${esc($('#printDate').textContent)}${f.endDate.value ? ' – ' + esc(new Date(f.endDate.value).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })) : ''}</p></div></div><b>${f.hideVenue.checked ? 'Private location' : esc(f.venue.value) || 'Venue to be announced'}</b><p>${esc(f.description.value)}</p><b>${+f.pricingType.value ? (f.ticketPrice.value ? Number(f.ticketPrice.value).toLocaleString('en-US') + ' USD' : 'Price not set') : 'Free'} · ${esc(f.maxCapacity.value) || '—'} spots</b>${renderCmsReadOnly(f.contentBlocks?.value)}`,
     'drawer',
   );
 };
@@ -207,6 +285,7 @@ export function mountCreator() {
     changes.pricingType(f.pricingType);
     if (f.revisionId.value) {
       $('.page-create h1').textContent = 'Revise event';
+      $('#heroModeBadge').textContent = 'Revise event';
       if (f.priceLocked.value === 'true') {
         f.ticketPrice.readOnly = true;
         f.pricingType.onchange = () => {
@@ -216,23 +295,205 @@ export function mountCreator() {
       }
     }
   }
-  f.title.form.addEventListener('input', () => {
-    delete f.title.form.dataset.submissionId;
-    $('.draft-status').textContent = 'Unsaved changes on this device';
-  });
+  const colorPicker = $('[data-color-picker=themeColor]', f.title.form);
+  if (colorPicker) {
+    colorPicker.value = normalizeHexColor(f.themeColor.value);
+    colorPicker.oninput = () => {
+      f.themeColor.value = colorPicker.value;
+      update();
+    };
+  }
   function update() {
-    $('#printTitle').textContent = f.title.value || 'Event name';
+    const hero = $('#eventHero');
+    const bg = normalizeHexColor(f.themeColor.value);
+    const ink = getContrastColor(bg);
+    const accent = ink === '#ffffff' ? '#d4d4d8' : '#52525b';
+    if (hero) {
+      hero.style.setProperty('--hero-bg', bg);
+      hero.style.setProperty('--hero-ink', ink);
+      hero.style.setProperty('--hero-accent', accent);
+    }
+    if (colorPicker && /^#[0-9a-fA-F]{3}$|^#[0-9a-fA-F]{6}$/.test((f.themeColor.value || '').trim())) {
+      colorPicker.value = bg;
+    }
+    $('#printTitle').textContent = f.title.value.trim() || 'Event name';
+    $('#printCategory').textContent =
+      f.categoryId.value && f.categoryId.selectedOptions[0]
+        ? f.categoryId.selectedOptions[0].text
+        : 'Category';
     $('#printDate').textContent = f.startDate.value
       ? new Date(f.startDate.value).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })
       : '';
+    $('#printVenue').textContent = f.hideVenue.checked
+      ? 'Private location (revealed after booking)'
+      : f.venue.value.trim() || 'Venue to be announced';
+    $('#printDescription').textContent =
+      f.description.value.trim() || 'Short event summary will appear here.';
+    $('#printAdmission').textContent = +f.pricingType.value
+      ? f.ticketPrice.value
+        ? Number(f.ticketPrice.value).toLocaleString('en-US') + ' USD'
+        : 'Paid · price not set'
+      : 'Free';
+    $('#printCapacity').textContent = f.maxCapacity.value ? `${f.maxCapacity.value} guests` : 'Not set';
+    $('#printSalesWindow').textContent = formatWindow(
+      f.saleStart.value,
+      f.saleEnd.value,
+      'Immediate – Event start',
+    );
+    $('#printCheckinWindow').textContent = formatWindow(
+      f.checkinStart.value,
+      f.checkinEnd.value,
+      '1h before – Event end',
+    );
   }
-  f.title.oninput = update;
+  f.title.form.addEventListener('input', () => {
+    delete f.title.form.dataset.submissionId;
+    const status = $('.draft-status');
+    if (status) status.textContent = 'Unsaved changes on this device';
+    update();
+  });
+  f.title.form.addEventListener('change', () => {
+    update();
+  });
   f.startDate.oninput = () => {
     if (f.startDate.value && f.endDate.value <= f.startDate.value)
       f.endDate.value = dateValue(Date.parse(f.startDate.value + '+07:00') + 3600000);
     update();
   };
+  mountCustomSelects(f.title.form);
+  mountCms(f.title.form, () => {
+    delete f.title.form.dataset.submissionId;
+    const status = $('.draft-status');
+    if (status) status.textContent = 'Unsaved changes on this device';
+  });
   update();
+}
+let customSelectListenersBound = false;
+function mountCustomSelects(root) {
+  const selects = root.querySelectorAll('select[name="pricingType"], select[name="categoryId"], select[name="userVoucherId"]');
+  const closeAll = (except) => {
+    root.querySelectorAll('.cc-select.is-open').forEach((wrap) => {
+      if (wrap === except) return;
+      wrap.classList.remove('is-open');
+      wrap.querySelector('.cc-select-trigger')?.setAttribute('aria-expanded', 'false');
+      const menu = wrap.querySelector('.cc-select-menu');
+      if (menu) menu.hidden = true;
+    });
+  };
+  selects.forEach((select) => {
+    if (select.dataset.enhanced === '1') return;
+    select.dataset.enhanced = '1';
+    const wrap = document.createElement('div');
+    wrap.className = 'cc-select';
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+    select.classList.add('cc-select-native');
+    select.tabIndex = -1;
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'cc-select-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    const labelSpan = document.createElement('span');
+    labelSpan.className = 'cc-select-value';
+    trigger.appendChild(labelSpan);
+    trigger.insertAdjacentHTML(
+      'beforeend',
+      '<svg class="cc-select-chevron" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    );
+    wrap.appendChild(trigger);
+
+    const menu = document.createElement('ul');
+    menu.className = 'cc-select-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    wrap.appendChild(menu);
+
+    const syncLabel = () => {
+      const opt = select.selectedOptions[0] || select.options[0];
+      labelSpan.textContent = opt ? opt.textContent.trim() : '';
+      trigger.disabled = select.disabled;
+    };
+    const buildMenu = () => {
+      menu.innerHTML = '';
+      Array.from(select.options).forEach((opt) => {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'option');
+        li.dataset.value = opt.value;
+        li.setAttribute('aria-selected', String(opt.value === select.value));
+        if (opt.disabled) li.setAttribute('aria-disabled', 'true');
+        const text = document.createElement('span');
+        text.textContent = opt.textContent.trim();
+        li.appendChild(text);
+        if (opt.value === select.value) {
+          li.insertAdjacentHTML(
+            'beforeend',
+            '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+          );
+        }
+        li.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (opt.disabled) return;
+          select.value = opt.value;
+          syncLabel();
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          closeAll();
+          trigger.focus();
+        });
+        menu.appendChild(li);
+      });
+    };
+
+    trigger.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (select.disabled) return;
+      const opening = !wrap.classList.contains('is-open');
+      closeAll(opening ? wrap : null);
+      if (opening) {
+        buildMenu();
+        wrap.classList.add('is-open');
+        trigger.setAttribute('aria-expanded', 'true');
+        menu.hidden = false;
+      } else {
+        closeAll();
+      }
+    });
+
+    select.addEventListener('change', syncLabel);
+    new MutationObserver(syncLabel).observe(select, {
+      childList: true,
+      attributes: true,
+      attributeFilter: ['disabled'],
+    });
+    syncLabel();
+  });
+
+  if (!customSelectListenersBound) {
+    customSelectListenersBound = true;
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.cc-select')) {
+        document.querySelectorAll('.cc-select.is-open').forEach((wrap) => {
+          wrap.classList.remove('is-open');
+          wrap.querySelector('.cc-select-trigger')?.setAttribute('aria-expanded', 'false');
+          const menu = wrap.querySelector('.cc-select-menu');
+          if (menu) menu.hidden = true;
+        });
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.cc-select.is-open').forEach((wrap) => {
+          wrap.classList.remove('is-open');
+          wrap.querySelector('.cc-select-trigger')?.setAttribute('aria-expanded', 'false');
+          const menu = wrap.querySelector('.cc-select-menu');
+          if (menu) menu.hidden = true;
+        });
+      }
+    });
+  }
 }
 export { eventTools as ops, eventTools as attendees } from './operations.js';
 actions.loadDraft = async (id, button) => {
@@ -285,6 +546,8 @@ actions.reviseEvent = async (id, button) => {
       maxCapacity: r.maxCapacity,
       pricingType: r.pricingType === 'PAID' ? '1' : '0',
       ticketPrice: r.ticketPrice || '',
+      themeColor: r.themeColor || '#111111',
+      contentBlocks: typeof r.contentJson === 'string' ? r.contentJson : '[]',
       coverKey: r.bannerUrl?.startsWith('media/')
         ? r.bannerUrl
         : r.bannerUrl?.match(/(\d+)\.jpg$/)?.[1] || '2',

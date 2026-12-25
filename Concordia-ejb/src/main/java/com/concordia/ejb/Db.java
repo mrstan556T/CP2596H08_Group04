@@ -167,6 +167,27 @@ final class Db {
         return extended;
     }
 
+    private Boolean hasThemeColor;
+    private Boolean hasContentJson;
+
+    boolean hasThemeColor() throws SQLException {
+        if (hasThemeColor == null)
+            hasThemeColor =
+                    one("SELECT IIF(COL_LENGTH('dbo.Events','ThemeColor') IS NOT NULL,1,0) ok")
+                                    .getInt("ok")
+                            == 1;
+        return hasThemeColor;
+    }
+
+    boolean hasContentJson() throws SQLException {
+        if (hasContentJson == null)
+            hasContentJson =
+                    one("SELECT IIF(COL_LENGTH('dbo.Events','ContentJson') IS NOT NULL,1,0) ok")
+                                    .getInt("ok")
+                            == 1;
+        return hasContentJson;
+    }
+
     JsonObject policy() throws SQLException {
         String terms =
                 one("SELECT TOP 1 TermsJson terms FROM PolicyVersions WHERE"
