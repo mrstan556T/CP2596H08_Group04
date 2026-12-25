@@ -15,7 +15,10 @@
   padding: 38px 0;
 }
 .table {
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
 }
 table {
   width: 100%;
@@ -31,6 +34,7 @@ td {
 th {
   font-weight: 500;
   color: var(--muted);
+  white-space: nowrap;
 }
 tr:hover td {
   background: #f5faf6;

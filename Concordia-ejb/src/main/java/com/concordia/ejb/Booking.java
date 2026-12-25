@@ -174,7 +174,7 @@ VALUES(?,?,?,?,?,?,?,?,?)
                                 && !w.getBoolean("blocked")
                                 && earn.compareTo(amount) >= 0);
                 String dest = d.required("destination", 64);
-                check(dest.matches("[A-Za-z _-]{1,64}"));
+                check(dest.matches("[A-Za-z0-9 _-]{1,64}"));
                 return Identity.send(
                         d,
                         u,

@@ -48,16 +48,21 @@ export function modal(title, html, cls = '') {
     if (el.contains($('#toast'))) document.body.append($('#toast'));
     el.remove();
   });
-  el.onclick = (e) => {
-    if (
-      e.target === el &&
-      (e.clientX < el.getBoundingClientRect().left ||
-        e.clientX > el.getBoundingClientRect().right ||
-        e.clientY < el.getBoundingClientRect().top ||
-        e.clientY > el.getBoundingClientRect().bottom)
-    )
-      el.close();
-  };
+  const keepUntilClose = /\b(auth|talk-panel)\b/.test(cls);
+  if (keepUntilClose) {
+    el.addEventListener('cancel', (e) => e.preventDefault());
+  } else {
+    el.onclick = (e) => {
+      if (
+        e.target === el &&
+        (e.clientX < el.getBoundingClientRect().left ||
+          e.clientX > el.getBoundingClientRect().right ||
+          e.clientY < el.getBoundingClientRect().top ||
+          e.clientY > el.getBoundingClientRect().bottom)
+      )
+        el.close();
+    };
+  }
   document.body.append(el);
   assignIds(el);
   el.showModal();

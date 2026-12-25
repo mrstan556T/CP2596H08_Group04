@@ -73,7 +73,7 @@ export const dashboard = (manager) =>
   `<section class="panel schedule-panel"><div class="between"><h3>Events by category</h3><small>${catalog == null ? 'Public schedule · Can Tho' : 'Published events'}</small></div>
     <div class="filters">${dates()}${categoryField('report')}</div>
     <div id="schedule-report" role="status">${breakdown()}</div>
-  </section><details class="service-reports"><summary>${manager ? 'Platform reports' : 'Moderation reports'}</summary>
+  </section><details class="service-reports"${manager ? ' open' : ''}><summary>${manager ? 'Platform reports' : 'Moderation reports'}</summary>
     ${manager ? '<h3>Platform totals · All time</h3>' + kpis(['Net sales', 'Fees collected', 'Accounts', 'Pending payouts']) : ''}
     ${reports(
       manager

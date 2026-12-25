@@ -278,7 +278,9 @@ final class Identity {
             // Never send a reset to an arbitrary destination or expose account existence.
             if (!email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+[.][a-zA-Z]{2,}"))
                 return status("INVALID");
-            if ((!usable(user) && !invited(user)) || !email.contains("@"))
+            if ((!usable(user) && !invited(user))
+                    || !email.contains("@")
+                    || (!user.isEmpty() && role(user).equals("ADMIN")))
                 user = JsonValue.EMPTY_JSON_OBJECT;
             return send(db, user, "RESET", user.getString("email", email), "");
         }

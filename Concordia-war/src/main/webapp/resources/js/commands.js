@@ -52,12 +52,16 @@ function getCommands() {
         terms: workplace ? '' : shortcuts[key]?.[1] || '',
         go: () => actions.navigate((workplace ? section : 'member') + '/' + key),
       })),
-    {
-      name: 'Chat with Concordia',
-      icon: 'message-circle',
-      terms: 'ai chatbot local guide',
-      go: () => actions.chat(),
-    },
+    ...(signedIn()
+      ? [
+          {
+            name: 'Chat with Concordia',
+            icon: 'message-circle',
+            terms: 'ai chatbot local guide',
+            go: () => actions.chat(),
+          },
+        ]
+      : []),
     signedIn()
       ? { name: 'Sign out', icon: 'log-out', go: () => actions.signOut() }
       : { name: 'Sign in', icon: 'log-in', go: () => actions.auth('login') },
