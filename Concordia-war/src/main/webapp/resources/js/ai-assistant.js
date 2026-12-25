@@ -13,7 +13,7 @@ document.addEventListener('sessionchange', () => {
 });
 const mark = '<img src="resources/assets/cc-glass.webp" alt="">';
 actions.chat = () => {
-  if (panel?.open) return;
+  if (!signedIn() || panel?.open) return;
   const role = signedIn() ? roleHome().split('/')[0] : document.body.dataset.zone;
   const who = ['admin', 'moderator'].includes(role) ? role : signedIn() ? 'member' : 'guest';
   const scope = who + localScope();
@@ -135,6 +135,13 @@ actions.chat = () => {
     e.stopPropagation();
     const question = input.value.trim();
     if (!question || active) return;
+    const history = thread
+      .filter((item) => !item.pending && !item.failed && item.text?.trim())
+      .slice(-5)
+      .map((item) => ({
+        question: item.question.slice(0, 600),
+        answer: item.text.slice(0, 1500),
+      }));
     const m = { question, pending: true, source: status.textContent };
     thread.push(m);
     thread = thread.slice(-30);
@@ -145,7 +152,7 @@ actions.chat = () => {
     input.focus();
     const timer = setTimeout(() => ctrl.abort(), 25000);
     try {
-      const reply = await request(operation, { question }, ctrl.signal);
+      const reply = await request(operation, { question, history }, ctrl.signal);
       if (!reply?.answer?.trim()) throw Error();
       m.text = reply.answer.trim();
     } catch (error) {

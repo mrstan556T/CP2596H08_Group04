@@ -138,9 +138,10 @@ function render(event) {
   document.body.dataset.session = signedIn() ? roleHome().split('/')[0] : 'guest';
   document.body.dataset.zone = home ? 'public' : member ? 'member' : section;
   document.body.dataset.page = home ? 'home' : id;
+  if ($('#orb')) $('#orb').hidden = !signedIn();
   toggleMenu(false);
   mountShortcut();
-  if (!home) {
+  if (!home && signedIn()) {
     const tools = $('#bar .tools');
     tools?.insertAdjacentHTML(
       'afterbegin',

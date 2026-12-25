@@ -78,7 +78,7 @@ function edition(picks) {
    topics.length
      ? `<section class="district">
  <div class="city-head"><h2>Browse by category</h2></div>
- <div class="districts">${topics.map(({ id, name, count, event, symbol }) => btn(`<img loading="lazy" ${cover(event)} alt=""><span>${icon(symbol, 23)} ${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 32)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
+ <div class="districts">${topics.map(({ id, name, count, event, symbol }) => btn(`<img ${cover(event)} alt=""><span>${icon(symbol, 23)} ${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 32)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
      : ''
  }
  ${
@@ -86,7 +86,7 @@ function edition(picks) {
      ? `<section class="night-list">
  <div class="city-head"><h2>More dates to explore</h2>${events.length > 1 ? btn(icon('shuffle', 20) + 'Pick for me', 'cityShuffle', '', 'city-random') : ''}</div>
  <div class="night-program">
- <div class="night-frame">${events.map((e, i) => `<img alt="" loading="lazy" ${cover(e)} class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
+ <div class="night-frame">${events.map((e, i) => `<img alt="" ${i ? 'loading="lazy" ' : ''}${cover(e)} class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
  <div class="night-rows">${events
    .map(
      (e, i) => `<a href="#/events/${encodeURIComponent(e.id)}" class="${i ? '' : 'selected'}">

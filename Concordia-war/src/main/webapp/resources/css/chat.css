@@ -1,3 +1,7 @@
+body:not([data-session]) #orb,
+body[data-session='guest'] #orb {
+  display: none !important;
+}
 body[data-page='home'] #orb,
 body:not(:has(#bar .guide-entry)) #orb {
   display: grid;
@@ -7,6 +11,11 @@ body:not([data-page='home']) #orb {
   display: grid;
   place-items: center;
   padding: 0;
+}
+@media (max-width: 780px) {
+  body:not([data-page='home']):has(#bar .guide-entry) #orb {
+    display: none;
+  }
 }
 #orb [data-emblem] {
   display: grid;

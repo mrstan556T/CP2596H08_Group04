@@ -55,8 +55,8 @@ async function refresh(root) {
     root.textContent = 'Choose an end date on or after the start date.';
     return;
   }
-  if (key === 'report' && $('[name=hostedEvent]') && !params.eventId) {
-    root.textContent = 'Choose an event first.';
+  if (key === 'report' && $('[name=hostedEvent]') && !/^\d+$/.test(params.eventId || '')) {
+    root.textContent = 'Choose a hosted event above to view its report.';
     return;
   }
   root.textContent = 'Loading…';
@@ -81,9 +81,14 @@ async function refresh(root) {
     const headers = columns.map(esc);
     if (batch) headers.push('Batch');
     if (actionable) headers.push('');
+    const formatCell = (v) => {
+      const s = String(v ?? '');
+      const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z$/.exec(s);
+      return m ? `${m[1]} ${m[2]} UTC` : s;
+    };
     const cells = rows.map((row, i) => {
       if (row.cells.length !== columns.length) throw new Error();
-      const values = row.cells.map(esc);
+      const values = row.cells.map((v) => esc(formatCell(v)));
       if (batch) values.push(allowed[i].includes('RELEASE')
         ? `<input type="checkbox" data-release="${i}" aria-label="Release ticket ${esc(row.id)}">` : '');
       if (actionable) values.push(allowed[i].length ? btn('Review', 'recordReview', i) : '');

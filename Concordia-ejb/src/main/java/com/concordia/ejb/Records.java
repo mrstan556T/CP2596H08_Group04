@@ -88,10 +88,10 @@ FROM Users WHERE Role=? ORDER BY UserID DESC
                                     + " (hours)|Reason",
                             d.rows(
                                     """
-SELECT VersionID c0,ApprovedBy c1,CreatedAt c2,EffectiveAt c3,
-JSON_VALUE(TermsJson,'$.defaultCommission') c4,JSON_VALUE(TermsJson,'$.minCommissionFloor') c5,
-JSON_VALUE(TermsJson,'$.escrowHoldHours') c6,JSON_VALUE(TermsJson,'$.reason') c7
-FROM PolicyVersions ORDER BY VersionID DESC
+SELECT p.VersionID c0,COALESCE(u.FullName,CAST(p.ApprovedBy AS varchar(20))) c1,p.CreatedAt c2,p.EffectiveAt c3,
+JSON_VALUE(p.TermsJson,'$.defaultCommission') c4,JSON_VALUE(p.TermsJson,'$.minCommissionFloor') c5,
+JSON_VALUE(p.TermsJson,'$.escrowHoldHours') c6,JSON_VALUE(p.TermsJson,'$.reason') c7
+FROM PolicyVersions p LEFT JOIN Users u ON u.UserID=p.ApprovedBy ORDER BY p.VersionID DESC
 """));
             case "audit" ->
                     table(
@@ -99,14 +99,14 @@ FROM PolicyVersions ORDER BY VersionID DESC
                             "Time (UTC)|Actor|Action|Record|ID|Reason",
                             d.rows(
                                     """
-SELECT TOP 500 CreatedAt c0,ActorID c1,ActionType c2,TargetEntity c3,TargetID c4,
- CASE WHEN TargetEntity IN ('members','moderators','withdrawals','refunds','escrow') THEN Details
- WHEN ActionType='SETTLEMENT_BATCH' THEN JSON_VALUE(CASE WHEN ISJSON(Details)=1 THEN Details END,'$.reason')
- WHEN ActionType='EXPORT' THEN Details END c5
-FROM AuditLogs WHERE ActionType LIKE ?
-AND (NULLIF(?,'') IS NULL OR CreatedAt>=DATEADD(hour,-7,CAST(NULLIF(?,'') AS datetime2)))
-AND (NULLIF(?,'') IS NULL OR CreatedAt<DATEADD(hour,17,CAST(NULLIF(?,'') AS datetime2)))
-ORDER BY LogID DESC
+SELECT TOP 500 a.CreatedAt c0,COALESCE(u.FullName,'System') c1,a.ActionType c2,a.TargetEntity c3,a.TargetID c4,
+ CASE WHEN a.TargetEntity IN ('members','moderators','withdrawals','refunds','escrow') THEN a.Details
+ WHEN a.ActionType='SETTLEMENT_BATCH' THEN JSON_VALUE(CASE WHEN ISJSON(a.Details)=1 THEN a.Details END,'$.reason')
+ WHEN a.ActionType IN ('EXPORT','RESERVE_FUND') THEN a.Details END c5
+FROM AuditLogs a LEFT JOIN Users u ON u.UserID=a.ActorID WHERE a.ActionType LIKE ?
+AND (NULLIF(?,'') IS NULL OR a.CreatedAt>=DATEADD(hour,-7,CAST(NULLIF(?,'') AS datetime2)))
+AND (NULLIF(?,'') IS NULL OR a.CreatedAt<DATEADD(hour,17,CAST(NULLIF(?,'') AS datetime2)))
+ORDER BY a.LogID DESC
 """,
                                     "%" + d.s("actionType") + "%",
                                     d.s("from"),
@@ -174,12 +174,14 @@ FROM Disputes d JOIN Events e ON d.EventID=e.EventID WHERE
             case "withdrawals" ->
                     table(
                             d,
-                            "Request|Host|USD|Status",
+                            "Request|Organizer|Destination|USD|Status|Reference",
                             d.rows(
                                     """
-SELECT PayoutID id,PayoutID c0,HostID c1,Amount c2,Status c3,Status status,CASE WHEN Status='PENDING' THEN 'APPROVE,REJECT,MARK_UNKNOWN'
- WHEN Status='PROCESSING' THEN 'CONFIRM_PAID,CONFIRM_FAILED' ELSE '' END choices,
- ReviewNote details FROM PayoutRequests ORDER BY PayoutID DESC
+SELECT p.PayoutID id,p.PayoutID c0,u.FullName c1,p.DemoDestination c2,p.Amount c3,p.Status c4,
+COALESCE(p.TransactionRef,'—') c5,p.Status status,
+CASE WHEN p.Status='PENDING' THEN 'APPROVE,REJECT,MARK_UNKNOWN'
+ WHEN p.Status='PROCESSING' THEN 'CONFIRM_PAID,CONFIRM_FAILED' ELSE '' END choices,
+ p.ReviewNote details FROM PayoutRequests p JOIN Users u ON u.UserID=p.HostID ORDER BY p.PayoutID DESC
 """));
             case "escrow", "refunds" -> Finance.list(d, v);
             case "report" -> Reports.read(d);

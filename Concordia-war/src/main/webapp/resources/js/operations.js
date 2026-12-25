@@ -219,7 +219,7 @@ const toolsCopy = {
 export const eventTools = (id) =>
   panel(
     '',
-    `<label>Hosted event<select name="hostedEvent" disabled><option>Select event</option></select></label>
+    `<label>Hosted event<select name="hostedEvent" disabled><option value="">Select event</option></select></label>
   <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"></div>`,
   ) +
   (id === 'hostReports'
@@ -281,8 +281,12 @@ changes.hostedEvent = (picker) => {
   selectedId = picker.value;
   const event = events.find((e) => String(e.id) === selectedId);
   if (!event) return put(root, '<p>Select an event to continue.</p>');
-  if (root.dataset.mode === 'hostReports')
-    return put(root, '<p>Sales and attendance for this event only.</p>');
+  if (root.dataset.mode === 'hostReports') {
+    put(root, '<p>Sales and attendance for this event only.</p>');
+    const reportPicker = $('[name=reportName]');
+    if (reportPicker) reportPicker.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
   if (root.dataset.mode === 'attendees') {
     read(root, 'hosting.guests', { eventId: event.id }, (rows) => {
       guests = event.isHelper

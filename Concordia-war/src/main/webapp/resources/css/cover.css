@@ -1118,10 +1118,12 @@ body .page-achievements .milestone {
 }
 @keyframes district-enter {
   from {
-    clip-path: inset(0 0 22% 0 round 22px);
+    opacity: 0.78;
+    transform: translateY(18px);
   }
   to {
-    clip-path: inset(0 round 22px);
+    opacity: 1;
+    transform: none;
   }
 }
 
