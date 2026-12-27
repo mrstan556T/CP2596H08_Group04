@@ -55,9 +55,58 @@ body[data-page='create'] {
   color: #111111;
 }
 
-.page-create .desk-title p,
-.page-create .desk-title .row {
+.page-create .desk-title p {
   display: none;
+}
+
+.page-create .desk-title .row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+body .member-page.page-create .desk-title .header-draft-btn,
+body .member-page.page-create .desk-title .header-publish-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: none;
+  outline: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+body .member-page.page-create .desk-title .header-draft-btn {
+  border: 1px solid #d4d4d8;
+  background: #ffffff;
+  color: #111111;
+}
+
+body .member-page.page-create .desk-title .header-draft-btn:hover {
+  border-color: #111111;
+  background: #f4f4f5;
+}
+
+body .member-page.page-create .desk-title .header-publish-btn {
+  border: 1px solid #111111;
+  background: #111111;
+  color: #ffffff;
+}
+
+body .member-page.page-create .desk-title .header-publish-btn:hover:not(:disabled) {
+  border-color: #27272a;
+  background: #27272a;
+}
+
+body .member-page.page-create .desk-title .header-publish-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 /* ===== 7 / 3 Split Layout ===== */
@@ -508,9 +557,9 @@ body .member-page.page-create .write-event :is(input[type='text'], input[type='n
 
 body .member-page.page-create .write-event :is(input[type='text'], input[type='number'], input[type='datetime-local'], select, textarea):focus,
 body .member-page.page-create .write-event :is(input[type='text'], input[type='number'], input[type='datetime-local'], select, textarea):focus-visible {
-  outline: none;
-  box-shadow: none;
-  border-color: #111111;
+  outline: none !important;
+  box-shadow: none !important;
+  border-color: #111111 !important;
   background-color: #ffffff;
 }
 
@@ -645,16 +694,17 @@ body .member-page.page-create .write-event .theme-color-control input[type='text
 body .member-page.page-create .write-event .theme-color-control input[type='text']:focus-visible {
   height: 100%;
   min-height: 0;
-  border: none;
+  border: 0 !important;
+  border-radius: 0 !important;
   padding: 0;
   margin: 0;
   font-family: "JetBrains Mono", ui-monospace, monospace;
   font-size: 12.5px;
   font-weight: 600;
   width: 100%;
-  background: transparent;
-  box-shadow: none;
-  outline: none;
+  background: transparent !important;
+  box-shadow: none !important;
+  outline: none !important;
   color: #111111;
 }
 
@@ -1096,17 +1146,26 @@ body .member-page.page-create .inspector-tabs button.is-active {
   box-shadow: inset 0 0 0 1.5px #111111, 0 12px 32px rgba(0, 0, 0, 0.06);
 }
 
-.page-create .cms-canvas-block.is-grid {
+.page-create .cms-canvas-block.is-grid::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
   background-image:
+    linear-gradient(to right, rgba(17, 17, 17, 0.14) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(17, 17, 17, 0.14) 1px, transparent 1px),
     linear-gradient(to right, rgba(17, 17, 17, 0.06) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(17, 17, 17, 0.06) 1px, transparent 1px);
-  background-size: 20px 20px;
+  background-size: 100px 100px, 100px 100px, 20px 20px, 20px 20px;
 }
 
-.page-create .cms-canvas-block.is-grid.is-dark {
+.page-create .cms-canvas-block.is-grid.is-dark::before {
   background-image:
-    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(255, 255, 255, 0.08) 1px, transparent 1px);
+    linear-gradient(to right, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.22) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.09) 1px, transparent 1px);
 }
 
 .page-create .cms-block-hud {
@@ -2042,4 +2101,226 @@ dialog.map-picker-dialog {
   line-height: 24px;
   font-size: 14px;
   color: #111111;
+}
+
+/* ===== Public Event Detail Page (Matches CMS Hero + Seamless Blocks) ===== */
+.event-detail-page {
+  width: min(94%, 1180px);
+  margin: 0 auto;
+  padding: 20px 0 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.detail-top-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.detail-sheet {
+  border: 1px solid #e4e4e7;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #ffffff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.06);
+}
+
+.detail-hero {
+  background: var(--hero-bg, #111111);
+  color: var(--hero-ink, #ffffff);
+}
+
+.detail-hero-banner {
+  width: 100%;
+  aspect-ratio: 16 / 7;
+  max-height: 440px;
+  background: #18181b;
+  overflow: hidden;
+}
+
+.detail-hero-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.detail-hero-body {
+  padding: 28px 34px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--hero-bg, #111111);
+  color: var(--hero-ink, #ffffff);
+}
+
+.detail-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  color: var(--hero-accent, #d4d4d8);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+
+.detail-hero-meta-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.detail-hero-body h1 {
+  margin: 0;
+  font: 800 clamp(26px, 3vw, 42px) / 1.12 "Be Vietnam Pro", system-ui, sans-serif;
+  letter-spacing: -0.02em;
+  color: var(--hero-ink, #ffffff);
+  overflow-wrap: anywhere;
+}
+
+.detail-hero-desc {
+  margin: 4px 0 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: var(--hero-ink, #ffffff);
+  opacity: 0.84;
+  max-width: 74ch;
+}
+
+.detail-hero-stats {
+  background: #0a0a0a;
+  color: #ffffff;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  padding: 20px 34px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.detail-hero-stat {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.detail-hero-stat > svg {
+  color: #a1a1aa;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.detail-hero-stat > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.detail-hero-stat small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #a1a1aa;
+}
+
+.detail-hero-stat strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #fafafa;
+  overflow-wrap: anywhere;
+}
+
+/* Seamless CMS blocks directly attached below hero */
+.detail-cms-wrap .cms-readonly {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 0;
+}
+
+.detail-cms-wrap .cms-ro-block {
+  border: 0 !important;
+  border-top: 1px solid #ececef !important;
+  border-radius: 0 !important;
+}
+
+.detail-lower {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 18px;
+  align-items: start;
+}
+
+.detail-main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.detail-side-col {
+  position: sticky;
+  top: calc(var(--bar) + 18px);
+}
+
+.detail-card {
+  border: 1px solid #e4e4e7;
+  border-radius: 14px;
+  background: #ffffff;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.detail-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: #111111;
+}
+
+.detail-card p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #3f3f46;
+}
+
+.booking-card .booking-price {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #111111;
+}
+
+.booking-card .booking-meta {
+  font-size: 13px;
+  color: #71717a;
+  margin-top: -6px;
+}
+
+@media (max-width: 960px) {
+  .detail-lower {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .detail-side-col {
+    position: static;
+    order: -1;
+  }
+}
+
+@media (max-width: 720px) {
+  .detail-hero-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 16px 20px;
+  }
+  .detail-hero-body {
+    padding: 20px;
+  }
 }

@@ -59,8 +59,8 @@ export function creator() {
   const start = new Date();
   start.setUTCHours(start.getUTCHours() + 2, 0, 0, 0);
   const controls =
-    btn(icon('eye') + ' Preview', 'previewDraft') +
-    btn(icon('image-down') + ' Export poster', 'posterStudio');
+    btn('Save draft', 'saveDraft', '', 'header-draft-btn') +
+    btn('Publish event', 'publishDirect', '', 'header-publish-btn');
   return `${pageHeader('Create event', 'Step 1 of 2 · Complete the details, then review before submitting.', controls)}
  <form method="post" class="composer" data-form="event">
  <div class="hero-stage-col">
@@ -721,6 +721,66 @@ forms.event = (form) => {
       button.disabled = false;
     }
   };
+};
+actions.publishDirect = async (_, button) => {
+  const form = $('[data-form=event]');
+  if (!form || button.disabled || !form.reportValidity()) return;
+  const body = eventPayload(form);
+  const event = JSON.parse(body.get('event'));
+  const fields = form.elements;
+  const fail = (msg) => {
+    const fb = $('.feedback', form);
+    if (fb) fb.textContent = msg;
+    toast(msg);
+  };
+  if (
+    event.ticketPrice > 0 &&
+    (form.dataset.eligible !== 'true' || form.dataset.restricted === 'true')
+  ) {
+    fail('Sales unavailable. Check host verification and restrictions or save a draft.');
+    return;
+  }
+  if (
+    event.revisionId &&
+    fields.priceLocked.value === 'true' &&
+    (+fields.ticketPrice.value !== Number(saved?.values.get('ticketPrice')) ||
+      fields.pricingType.value !== saved?.values.get('pricingType'))
+  ) {
+    fail('The price is locked after the first sale.');
+    return;
+  }
+  if (
+    (event.saleStart && event.saleEnd && event.saleStart >= event.saleEnd) ||
+    (event.checkinStart && event.checkinEnd && event.checkinStart >= event.checkinEnd) ||
+    event.checkinEnd > event.endDate ||
+    event.saleEnd > event.endDate
+  ) {
+    fail('Check the opening and closing times. Windows must close by the end of the event.');
+    return;
+  }
+  button.disabled = true;
+  const prevText = button.textContent;
+  button.textContent = 'Publishing…';
+  try {
+    const response = await request(event.revisionId ? 'events.resubmit' : 'events.submit', body);
+    if (
+      !response?.id ||
+      (event.revisionId && String(response.id) !== event.revisionId) ||
+      !['PENDING_REVIEW', ...(event.ticketPrice ? [] : ['PUBLISHED'])].includes(response.status)
+    )
+      throw new Error();
+    if (form.isConnected) {
+      form.remove();
+      saved = undefined;
+      setDraftId(undefined);
+      actions.navigate(response.status === 'PUBLISHED' ? 'events/' + encodeURIComponent(response.id) : 'member/events');
+    }
+    toast(response.status === 'PUBLISHED' ? 'Event published.' : 'Event sent for review.');
+  } catch (error) {
+    fail(error.reason || 'Submission could not be confirmed. Check Hosting before trying again.');
+    button.disabled = false;
+    button.textContent = prevText;
+  }
 };
 actions.editField = (key) => {
   close();
