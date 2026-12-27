@@ -89,7 +89,7 @@ SELECT e.Title c0,COALESCE(SUM(t.OriginalPrice),0) c1,COALESCE(SUM(t.ActualPaid)
                 global = true;
                 columns = "Status|Payouts|Share (%)|USD";
                 query =
-                        "SELECT Status c0,COUNT(*) c1,ROUND(100.0*COUNT(*)/SUM(COUNT(*)) OVER(),2)"
+                        "SELECT Status c0,COUNT(*) c1,CAST(ROUND(100.0*COUNT(*)/SUM(COUNT(*)) OVER(),2) AS decimal(6,2))"
                                 + " c2,SUM(Amount) c3 FROM PayoutRequests GROUP BY Status";
             }
             case "Event activity", "Moderation" -> {
@@ -145,7 +145,7 @@ OUTER APPLY(SELECT TOP 1 BookingID converted FROM Bookings WHERE BuyerID=f.UserI
                 columns = "Event|Orders|Confirmed (%)";
                 query =
                         "SELECT e.Title c0,COUNT(*)"
-                            + " c1,ROUND(100.0*SUM(IIF(b.Status='CONFIRMED',1,0))/COUNT(*),2) c2"
+                            + " c1,CAST(ROUND(100.0*SUM(IIF(b.Status='CONFIRMED',1,0))/COUNT(*),2) AS decimal(6,2)) c2"
                             + " FROM Events e JOIN Bookings b ON e.EventID=b.EventID"
                                 + filter
                                 + " GROUP BY e.EventID,e.Title";
@@ -200,7 +200,7 @@ OUTER APPLY(SELECT TOP 1 BookingID converted FROM Bookings WHERE BuyerID=f.UserI
                 query =
                         "SELECT e.MaxCapacity c0,COUNT(t.TicketID)"
                                 + " c1,e.MaxCapacity-COUNT(t.TicketID)"
-                                + " c2,COALESCE(ROUND(100.0*COUNT(t.TicketID)/NULLIF(e.MaxCapacity,0),2),0)"
+                                + " c2,CAST(COALESCE(ROUND(100.0*COUNT(t.TicketID)/NULLIF(e.MaxCapacity,0),2),0) AS decimal(6,2))"
                                 + " c3"
                                 + tickets.replace(",'VOID'", "")
                                 + filter

@@ -14,7 +14,7 @@ actions.registerEvent = (id) => {
 export function checkoutPage(id, done) {
   if (done)
     return `<div class="sheet"><h1>Registration status</h1>${receipt?.eventId === id && signedIn() ? `<p>${esc(receipt.title)} · ${esc(receipt.status.replaceAll('_', ' '))}</p><p>Reference ${esc(receipt.id)}</p>` : '<p>Check your tickets for the latest status.</p>'}<a href="#/member/tickets">My tickets</a></div>`;
-  return `<div class="sheet purchase"><a href="#/events/${encodeURIComponent(id)}">← Event details</a><h1>Checkout</h1><div id="purchase" class="panel stack" aria-live="polite"><span class="cc-loading-inline">Checking availability…</span></div></div>`;
+  return `<div class="sheet purchase"><a class="back-pill" href="#/events/${encodeURIComponent(id)}">${icon('arrow-left', 16)}<span>Event details</span></a><h1>Checkout</h1><div id="purchase" class="panel stack" aria-live="polite"><span class="cc-loading-inline">Checking availability…</span></div></div>`;
 }
 document.addEventListener('sessionchange', () => (receipt = undefined));
 export async function startCheckout(id) {

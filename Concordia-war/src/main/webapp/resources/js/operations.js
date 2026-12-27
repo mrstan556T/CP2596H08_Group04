@@ -64,7 +64,7 @@ async function read(root, operation, data, render) {
     if (!controller.signal.aborted && root.isConnected) put(root, render(rows));
   } catch {
     if (!controller.signal.aborted) {
-      put(root, '<p role="alert">Unable to load records.</p>' + btn('Try again', 'retryRecords'));
+      put(root, '<p role="alert">Unable to load records.</p>' + btn('Retry', 'retryRecords'));
       actions.retryRecords = () => read(root, operation, data, render);
     }
   }
@@ -124,7 +124,7 @@ changes.eventStatus = (field) => {
     })
     .catch(() => {
       if (!cached && !controller.signal.aborted && root.isConnected) {
-        put(root, '<p role="alert">Unable to load records.</p>' + btn('Try again', 'retryRecords'));
+        put(root, '<p role="alert">Unable to load records.</p>' + btn('Retry', 'retryRecords'));
         actions.retryRecords = () => {
           moderationCache.delete(key);
           changes.eventStatus(field);
@@ -337,7 +337,7 @@ export function mountOperations() {
     })
     .catch(() => {
       if (!cached && !controller.signal.aborted && target.isConnected) {
-        put(target, '<p role="alert">Unable to load records.</p>' + btn('Try again', 'retryRecords'));
+        put(target, '<p role="alert">Unable to load records.</p>' + btn('Retry', 'retryRecords'));
         actions.retryRecords = () => {
           hostingCache = null;
           mountOperations();
@@ -524,7 +524,7 @@ actions.guestDecision = (i) => {
   const d = modal(
     'Review request',
     `<strong>${esc(row.displayName)}</strong><p>${esc(row.ticketLabel)}</p>
- ${btn('Approve', 'approveGuest', '', 'primary')}${btn('Decline', 'declineGuest')}<p class="feedback" role="status"></p>`,
+ <div class="modal-actions">${btn('Approve', 'approveGuest', '', 'primary')}${btn('Decline', 'declineGuest')}</div><p class="feedback" role="status"></p>`,
   );
   for (const decision of ['APPROVE', 'DECLINE']) {
     const button = $(decision === 'APPROVE' ? '[data-do=approveGuest]' : '[data-do=declineGuest]', d);

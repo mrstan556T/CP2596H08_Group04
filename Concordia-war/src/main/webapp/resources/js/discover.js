@@ -464,7 +464,7 @@ function results() {
   if (catalogError) {
     grid.innerHTML =
       '<div class="no-upcoming" role="alert"><h3>Unable to load events</h3>' +
-      btn('Try again', 'retryCatalog') +
+      btn('Retry', 'retryCatalog') +
       '</div>';
     return;
   }
@@ -559,14 +559,14 @@ actions.eventInfo = (id) => {
 export function details(key) {
   const e = eventById(key);
   if (!e)
-    return `<section class="sheet"><h1>Event unavailable</h1><a href="#/member/discover">Back to Discover</a></section>`;
+    return `<section class="sheet"><a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a><h1>Event unavailable</h1></section>`;
   const closed = {
     POSTPONED: 'Postponed · Registration paused',
     CANCELED: 'Cancelled',
     CANCELLED: 'Cancelled',
     SOLD_OUT: 'Sold out',
   }[e.status];
-  return `<section class="sheet event-detail"><a href="#/member/discover">← Discover</a>
+  return `<section class="sheet event-detail"><a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a>
  <div class="event-layout"><div>${imageFor(e)}<div class="row detail-actions">${bookmark(e)}${btn('Add to calendar', 'calendarFile', e.index)}${e.sourceUrl ? btn('Share source', 'shareSource', e.index) : ''}</div></div>
  <div class="stack">${categoryLabel(e)}<h1>${esc(e.title)}</h1><strong>${formatEvent(e)} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</strong>
  <p id="venue-display">${esc(venue(e))}</p><strong>${esc(ticket(e))} · ${closed || (e.remainingSeats != null ? esc(e.remainingSeats) + ' spots left' : 'Availability not listed')}</strong>

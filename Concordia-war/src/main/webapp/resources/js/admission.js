@@ -304,7 +304,7 @@ function confirmCancel(row, parent) {
   const label = cancelLabel(row.status);
   const d = modal(
     label + '?',
-    `<strong>${esc(row.title)}</strong><p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p>${btn(label, 'confirmCancel', '', 'primary')}${btn('Go back', 'close')}<p class="feedback" role="alert"></p>`,
+    `<strong>${esc(row.title)}</strong><p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p><div class="modal-actions">${btn(label, 'confirmCancel', '', 'primary')}${btn('Go back', 'close')}</div><p class="feedback" role="alert"></p>`,
   );
   const button = $('[data-do=confirmCancel]', d);
   button.onclick = async () => {

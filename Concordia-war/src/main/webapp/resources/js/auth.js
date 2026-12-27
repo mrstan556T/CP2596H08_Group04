@@ -209,8 +209,6 @@ function portal(mode, challengeId, returnEvent) {
     $('.account-content', d).innerHTML = content;
     assignIds(d);
     d.scrollTop = 0;
-  } else {
-    $('.modalbar button', d).textContent = 'Close';
   }
   if (resetting) d.dataset.accountId = previous;
   else delete d.dataset.accountId;

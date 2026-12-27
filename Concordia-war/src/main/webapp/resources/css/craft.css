@@ -533,23 +533,34 @@ body .sheet.event-detail {
   color: #1744bd;
 }
 .event-detail > a[href='#/member/discover'],
-.sheet.purchase > a {
+.sheet.purchase > a,
+a.back-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   width: fit-content;
-  padding: 7px 13px;
+  padding: 7px 14px;
   border-radius: 10px;
   background: #f3f6fc;
   color: #1744bd;
   font-size: 14px;
   font-weight: 600;
   text-decoration: none !important;
-  transition: background-color 0.16s var(--ease-flagship);
+  transition: background-color 0.16s var(--ease-flagship), color 0.16s var(--ease-flagship);
 }
 .event-detail > a[href='#/member/discover']:hover,
-.sheet.purchase > a:hover {
+.sheet.purchase > a:hover,
+a.back-pill:hover {
   background: #e4ecff;
+}
+.event-detail .event-layout {
+  align-items: start;
+  gap: clamp(24px, 3.2vw, 44px);
+}
+.event-detail .booking-line {
+  margin-top: 8px;
+  padding-top: 16px;
+  border-top: 1px solid #edf0f6;
 }
 .event-detail .detail-actions button:not(.primary) {
   background: #ffffff;
@@ -1259,7 +1270,35 @@ body.staff .tier-edit:hover {
   color: #1744bd;
 }
 
-/* Unified tables & inline buttons across all 3 actors */
+/* Unified 2-column grid balance & clean form inputs across Member, Staff & Modals */
+:is(.member-page, body.staff .workspace) .grid {
+  gap: 20px;
+  align-items: start;
+}
+:is(.member-page, body.staff .workspace, dialog:not(.auth):not(.talk-panel)) :is(input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']), select, textarea) {
+  border-radius: 11px;
+  border: 1px solid #d7dfec;
+  transition: border-color 0.16s var(--ease-flagship), box-shadow 0.16s var(--ease-flagship);
+}
+:is(.member-page, body.staff .workspace, dialog:not(.auth):not(.talk-panel)) :is(input:not([type='checkbox']):not([type='radio']):not([type='color']):not([type='file']), select, textarea):focus {
+  border-color: #234ec6;
+  box-shadow: 0 0 0 3px rgba(35, 78, 198, 0.14);
+  outline: none;
+}
+
+/* Unified tables, empty table state & inline buttons across all 3 actors */
+.table-blank {
+  padding: 26px 18px;
+  text-align: center;
+  color: #64748b;
+  background: #f8faff;
+  border: 1px dashed #dce3f0;
+  border-radius: 14px;
+  font-size: 14px;
+}
+.table-blank p {
+  margin: 0;
+}
 .table table thead th {
   background: #f8faff;
   color: #52607a;
@@ -1357,20 +1396,37 @@ dialog:not(.auth):not(.talk-panel) .modalbar h2 {
   letter-spacing: -0.02em;
   color: #101830;
 }
-dialog:not(.auth):not(.talk-panel) .modalbar button {
+dialog:not(.auth):not(.talk-panel) .modalbar button,
+dialog.auth.cc-account .modalbar button {
+  display: grid;
+  place-items: center;
   width: 36px;
   height: 36px;
   min-width: 36px;
   min-height: 36px;
+  padding: 0;
   border-radius: 10px;
   border: 1px solid #e4e9f4;
   background: #f8faff;
   color: #334155;
+  transition: background-color 0.16s var(--ease-flagship), border-color 0.16s var(--ease-flagship), color 0.16s var(--ease-flagship);
 }
-dialog:not(.auth):not(.talk-panel) .modalbar button:hover {
+dialog.auth.cc-account .modalbar button {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(16, 24, 48, 0.1);
+}
+dialog:not(.auth):not(.talk-panel) .modalbar button:hover,
+dialog.auth.cc-account .modalbar button:hover {
   background: #eaf0ff;
   border-color: #c8dafb;
   color: #1744bd;
+}
+dialog .modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
 }
 
 dialog.launcher .command-field {

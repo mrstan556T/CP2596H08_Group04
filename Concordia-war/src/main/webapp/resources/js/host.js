@@ -385,10 +385,9 @@ forms.event = (form) => {
       )
       .join('')}</div>
     <p>${'Confirm all details. Paid events require a verified host and approval. Eligible free events can publish immediately. Terms lock at submission.'}</p>
-    <button class="primary" type="button" ${''}>${'Submit for review'}</button>
-    ${btn('Save draft', 'saveDraft')}${btn('Back to editing', 'close', '', 'plain')}<p class="feedback" role="status"></p>`,
+    <div class="modal-actions"><button class="primary" type="button">${'Submit for review'}</button>${btn('Save draft', 'saveDraft')}${btn('Back to editing', 'close', '', 'plain')}</div><p class="feedback" role="status"></p>`,
   );
-  const button = $('.body > button.primary', dialog);
+  const button = $('.modal-actions button.primary', dialog);
   button.onclick = async () => {
     if (button.disabled || !form.reportValidity()) return;
     button.disabled = true;
