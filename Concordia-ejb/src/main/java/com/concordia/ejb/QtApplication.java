@@ -42,6 +42,11 @@ public class QtApplication {
 
             if (op.equals("assistant.ask") || op.equals("events.describe"))
                 return Assistant.ask(db, op);
+            if (op.equals("maps.config")) {
+                var cfg = Identity.config();
+                String key = cfg.getProperty("GOOGLE_MAPS_API_KEY", "").strip();
+                return json("configured", !key.isEmpty(), "apiKey", key, "region", "VN");
+            }
             if (op.equals("games.generate")) db.allow("MODERATOR");
             if (op.equals("settlement.confirm")) return Finance.batch(db);
             if (op.startsWith("categories.")

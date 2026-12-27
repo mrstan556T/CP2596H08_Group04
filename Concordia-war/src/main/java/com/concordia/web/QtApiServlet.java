@@ -52,7 +52,7 @@ public class QtApiServlet extends HttpServlet {
             res.sendError(403);
             return;
         }
-        if (req.getContentLengthLong() < 1 || req.getContentLengthLong() > 4800000) {
+        if (req.getContentLengthLong() < 1 || req.getContentLengthLong() > 15000000) {
             res.sendError(413);
             return;
         }

@@ -189,6 +189,37 @@ final class Db {
         return extended;
     }
 
+    private Boolean hasThemeColor;
+    private Boolean hasContentJson;
+    private Boolean hasCoordinates;
+
+    boolean hasThemeColor() throws SQLException {
+        if (hasThemeColor == null)
+            hasThemeColor =
+                    one("SELECT IIF(COL_LENGTH('dbo.Events','ThemeColor') IS NOT NULL,1,0) ok")
+                                    .getInt("ok")
+                            == 1;
+        return hasThemeColor;
+    }
+
+    boolean hasContentJson() throws SQLException {
+        if (hasContentJson == null)
+            hasContentJson =
+                    one("SELECT IIF(COL_LENGTH('dbo.Events','ContentJson') IS NOT NULL,1,0) ok")
+                                    .getInt("ok")
+                            == 1;
+        return hasContentJson;
+    }
+
+    boolean hasCoordinates() throws SQLException {
+        if (hasCoordinates == null)
+            hasCoordinates =
+                    one("SELECT IIF(COL_LENGTH('dbo.Events','Latitude') IS NOT NULL AND COL_LENGTH('dbo.Events','Longitude') IS NOT NULL,1,0) ok")
+                                    .getInt("ok")
+                            == 1;
+        return hasCoordinates;
+    }
+
     JsonObject policy() throws SQLException {
         String terms =
                 one("SELECT TOP 1 TermsJson terms FROM PolicyVersions WHERE"

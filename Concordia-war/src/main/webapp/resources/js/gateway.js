@@ -54,10 +54,24 @@ export function eventPayload(form) {
   const paid = fields.pricingType === '1';
   const body = new FormData();
   const { title, description, categoryId, venue, startDate, endDate, maxCapacity } = fields;
+  const rawTheme = (fields.themeColor || '').trim();
+  const themeColor = /^#[0-9a-fA-F]{6}$/.test(rawTheme) ? rawTheme : '#111111';
+  const rawBlocks = fields.contentBlocks || '[]';
+  let contentBlocks = [];
+  try {
+    const parsed = JSON.parse(rawBlocks);
+    if (Array.isArray(parsed)) contentBlocks = parsed;
+  } catch {}
+  const parsedLat = fields.venueLat !== '' && fields.venueLat != null ? Number(fields.venueLat) : null;
+  const parsedLng = fields.venueLng !== '' && fields.venueLng != null ? Number(fields.venueLng) : null;
   const payload = {
     ...(fields.revisionId ? { revisionId: fields.revisionId, version: fields.revisionVersion } : {}),
     timeZone: 'Asia/Ho_Chi_Minh',
     currency: 'USD',
+    themeColor,
+    venueLat: Number.isFinite(parsedLat) ? parsedLat : null,
+    venueLng: Number.isFinite(parsedLng) ? parsedLng : null,
+    contentBlocks,
     terms: fields.terms?.trim() || '',
     ...Object.fromEntries(
       ['saleStart', 'saleEnd', 'checkinStart', 'checkinEnd']

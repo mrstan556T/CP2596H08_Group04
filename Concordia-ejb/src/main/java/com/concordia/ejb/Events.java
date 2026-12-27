@@ -6,6 +6,7 @@ import static com.concordia.ejb.Db.*;
 import jakarta.json.*;
 
 import java.math.*;
+import java.sql.SQLException;
 import java.util.*;
 
 /** Public event projections and authorized publication transitions. */
@@ -44,6 +45,15 @@ SELECT CONVERT(varchar,e.EventID) id, CONVERT(varchar,e.CategoryID) categoryId,
             "SELECT CONVERT(varchar,CategoryID) id, CategoryName name, IsActive active FROM"
                     + " EventCategories ORDER BY CategoryName";
 
+    static String fields(Db d) throws SQLException {
+        return FIELDS
+                + (d.hasThemeColor() ? ",e.ThemeColor themeColor " : ",'#111111' themeColor ")
+                + (d.hasContentJson() ? ",e.ContentJson contentJson " : ",'[]' contentJson ")
+                + (d.hasCoordinates()
+                        ? ",e.Latitude venueLat,e.Longitude venueLng "
+                        : ",NULL venueLat,NULL venueLng ");
+    }
+
     static JsonObject options(Db d, JsonObject row) throws Exception {
         if (!d.extended() || row.isEmpty()) return row;
         var o =
@@ -73,7 +83,7 @@ SELECT CONVERT(varchar,e.EventID) id, CONVERT(varchar,e.CategoryID) categoryId,
                         : new Object[] {d.uid, d.uid, d.uid};
         var published =
                 d.rows(
-                        FIELDS
+                        fields(d)
                                 + extra
                                 + ",CONVERT(bit,IIF(e.HostID=?,1,0))"
                                 + " isOrganizer,CONVERT(bit,IIF(EXISTS(SELECT 1 FROM Tickets WHERE"
@@ -223,7 +233,7 @@ ORDER BY r.CreatedAt DESC
                 var result = Json.createArrayBuilder();
                 for (var event :
                         d.rows(
-                                        FIELDS
+                                        fields(d)
                                                 + ",e.PendingEdit proposal,e.AdmissionPaused"
                                                 + " paused,e.ModerationNote reason,CONVERT(bit,1)"
                                                 + " assigned "
@@ -357,7 +367,7 @@ WHERE EventID=? AND RevisionNo=? AND ReviewStatus='PENDING' AND Lifecycle='UPCOM
         }
         if (op.equals("hosting.list"))
             return d.rows(
-                    FIELDS
+                    fields(d)
                             + ",CONVERT(bit,IIF(e.HostID=?,0,1)) isHelper,CASE WHEN e.HostID=? THEN"
                             + " e.ModerationNote END note"
                             + (d.extended()
@@ -378,7 +388,7 @@ WHERE EventID=? AND RevisionNo=? AND ReviewStatus='PENDING' AND Lifecycle='UPCOM
             return options(
                     d,
                     d.one(
-                            FIELDS
+                            fields(d)
                                     + FROM
                                     + " WHERE e.HostID=? AND e.EventID=? AND"
                                     + " e.ReviewStatus IN ('REVISION','REJECTED')",
@@ -695,6 +705,48 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
                 id,
                 submission);
         // Resolve the event ID and validate the revision before writing a new immutable blob.
+        String rawTheme = e.s("themeColor");
+        String themeColor = rawTheme.matches("^#[0-9a-fA-F]{6}$") ? rawTheme : "#111111";
+        if (d.hasThemeColor()) {
+            d.update(
+                    "UPDATE Events SET ThemeColor=? WHERE EventID=? AND HostID=?",
+                    themeColor,
+                    id,
+                    d.uid);
+        }
+        if (d.hasContentJson() && e.input.containsKey("contentBlocks")) {
+            var rawBlocks = e.input.get("contentBlocks");
+            String contentJson =
+                    rawBlocks instanceof JsonArray arr ? arr.toString() : "[]";
+            d.update(
+                    "UPDATE Events SET ContentJson=? WHERE EventID=? AND HostID=?",
+                    contentJson,
+                    id,
+                    d.uid);
+        }
+        if (d.hasCoordinates()
+                && e.input.containsKey("venueLat")
+                && e.input.containsKey("venueLng")) {
+            var latVal = e.input.get("venueLat");
+            var lngVal = e.input.get("venueLng");
+            if (latVal instanceof JsonNumber ln && lngVal instanceof JsonNumber gn) {
+                double lat = ln.doubleValue();
+                double lng = gn.doubleValue();
+                if (Double.isFinite(lat)
+                        && Double.isFinite(lng)
+                        && lat >= -90
+                        && lat <= 90
+                        && lng >= -180
+                        && lng <= 180) {
+                    d.update(
+                            "UPDATE Events SET Latitude=?,Longitude=? WHERE EventID=? AND HostID=?",
+                            BigDecimal.valueOf(lat).setScale(6, RoundingMode.HALF_UP),
+                            BigDecimal.valueOf(lng).setScale(6, RoundingMode.HALF_UP),
+                            id,
+                            d.uid);
+                }
+            }
+        }
         String banner = Media.banner(d.s("bannerFile"), id);
         if (banner != null) {
             check(

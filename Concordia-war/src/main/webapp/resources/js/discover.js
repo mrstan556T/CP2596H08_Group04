@@ -1,4 +1,6 @@
 import { reviews, bindReviews, privateVenue } from './review-tools.js';
+import { renderCmsReadOnly } from './cms.js';
+import { mountInlineMiniMap } from './map-picker.js';
 
 import { registration } from './admission.js';
 import { bookmark, bookmarked } from './collection.js';
@@ -556,6 +558,13 @@ actions.eventInfo = (id) => {
   const e = entries.find((row) => row.index === +id);
   if (e) actions.navigate('events/' + encodeURIComponent(e.id));
 };
+function detailHeroContrast(hex) {
+  const clean = /^#[0-9a-fA-F]{6}$/.test(hex || '') ? hex.slice(1) : '111111';
+  const r = parseInt(clean.substring(0, 2), 16);
+  const g = parseInt(clean.substring(2, 4), 16);
+  const b = parseInt(clean.substring(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 155 ? '#111111' : '#ffffff';
+}
 export function details(key) {
   const e = eventById(key);
   if (!e)
@@ -566,14 +575,52 @@ export function details(key) {
     CANCELLED: 'Cancelled',
     SOLD_OUT: 'Sold out',
   }[e.status];
-  return `<section class="sheet event-detail"><a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a>
- <div class="event-layout"><div>${imageFor(e)}<div class="row detail-actions">${bookmark(e)}${btn('Add to calendar', 'calendarFile', e.index)}${e.sourceUrl ? btn('Share source', 'shareSource', e.index) : ''}</div></div>
- <div class="stack">${categoryLabel(e)}<h1>${esc(e.title)}</h1><strong>${formatEvent(e)} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</strong>
- <p id="venue-display">${esc(venue(e))}</p><strong>${esc(ticket(e))} · ${closed || (e.remainingSeats != null ? esc(e.remainingSeats) + ' spots left' : 'Availability not listed')}</strong>
- <p>${esc(e.description)}</p><p>Organizer · ${esc(e.host || 'Not listed')}</p>
- <h2>Tickets & refunds</h2><p>${esc(e.terms || e.refundTerms || 'Check the organizer’s terms before booking.')}</p>
- <h2>Reviews</h2>${reviews(e)}
- <div class="booking-line">${closed || (e.sourceUrl ? `<small>Public schedule · Illustrative photo</small><a class="action" href="${esc(e.sourceUrl)}" target="_blank" rel="noopener noreferrer">Check schedule · ${esc(e.sourceName)} ↗</a>` : registration(e))}</div></div></div></section>`;
+  const heroBg = /^#[0-9a-fA-F]{6}$/.test(e.themeColor || '') ? e.themeColor : '#111111';
+  const heroInk = detailHeroContrast(heroBg);
+  const heroAccent = heroInk === '#ffffff' ? '#d4d4d8' : '#52525b';
+  const cmsHtml = renderCmsReadOnly(e.contentJson || e.layoutJson || '[]');
+  const hasCoords = !e.hideVenue && e.venueLat != null && e.venueLng != null && e.venueLat !== '' && e.venueLng !== '';
+  const spotsText = closed || (e.remainingSeats != null ? `${esc(e.remainingSeats)} spots left` : 'Availability not listed');
+  return `<section class="event-detail-page">
+ <div class="detail-top-nav">
+  <a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a>
+  <div class="row detail-actions">${bookmark(e)}${btn('Add to calendar', 'calendarFile', e.index)}${e.sourceUrl ? btn('Share source', 'shareSource', e.index) : ''}</div>
+ </div>
+ <article class="detail-sheet ${cmsHtml ? 'has-cms' : ''}">
+  <header class="detail-hero" style="--hero-bg:${esc(heroBg)};--hero-ink:${heroInk};--hero-accent:${heroAccent};">
+   <div class="detail-hero-banner">${imageFor(e)}</div>
+   <div class="detail-hero-body">
+    <div class="detail-hero-meta">
+     <span class="detail-hero-meta-item">${icon('calendar', 15)}<span>${esc(formatEvent(e))} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</span></span>
+     <span class="detail-hero-meta-item">${icon('map-pin', 15)}<span id="venue-display">${esc(venue(e))}</span></span>
+    </div>
+    <h1>${esc(e.title)}</h1>
+    <p class="detail-hero-desc">${esc(e.description)}</p>
+   </div>
+   <div class="detail-hero-stats">
+    <div class="detail-hero-stat">${icon('ticket', 18)}<div><small>Admission</small><strong>${esc(ticket(e))}</strong></div></div>
+    <div class="detail-hero-stat">${icon('users', 18)}<div><small>Availability</small><strong>${spotsText}</strong></div></div>
+    <div class="detail-hero-stat">${icon('tag', 18)}<div><small>Category</small><strong>${esc(eventType(e)?.name || 'General')}</strong></div></div>
+    <div class="detail-hero-stat">${icon('user-round', 18)}<div><small>Organizer</small><strong>${esc(e.host || 'Not listed')}</strong></div></div>
+   </div>
+  </header>
+  ${cmsHtml ? `<div class="detail-cms-wrap">${cmsHtml}</div>` : ''}
+ </article>
+ <div class="detail-lower">
+  <div class="detail-main-col">
+   ${hasCoords ? `<section class="detail-card"><h2>Location</h2><div class="inline-map-box" id="detailMiniMap"></div></section>` : ''}
+   <section class="detail-card"><h2>Tickets &amp; refunds</h2><p>${esc(e.terms || e.refundTerms || 'Check the organizer’s terms before booking.')}</p></section>
+   <section class="detail-card"><h2>Reviews</h2>${reviews(e)}</section>
+  </div>
+  <aside class="detail-side-col">
+   <div class="detail-card booking-card">
+    <div class="booking-price">${esc(ticket(e))}</div>
+    <p class="booking-meta">${spotsText}</p>
+    <div class="booking-line">${closed || (e.sourceUrl ? `<small>Public schedule · Illustrative photo</small><a class="action" href="${esc(e.sourceUrl)}" target="_blank" rel="noopener noreferrer">Check schedule · ${esc(e.sourceName)} ↗</a>` : registration(e))}</div>
+   </div>
+  </aside>
+ </div>
+</section>`;
 }
 // Calendar export is local. It does not book a ticket or disclose a hidden venue.
 const utc = (t) => new Date(t).toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
@@ -642,6 +689,10 @@ export function mountDetails(key) {
   const e = eventById(key);
   if (!e) return;
   if (e.hideVenue) privateVenue(e.id, $('#venue-display'));
+  const miniMapEl = $('#detailMiniMap');
+  if (miniMapEl && !e.hideVenue && e.venueLat != null && e.venueLng != null) {
+    mountInlineMiniMap(miniMapEl, { lat: e.venueLat, lng: e.venueLng, editable: false });
+  }
   bindReviews(e);
 }
 
