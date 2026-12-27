@@ -25,6 +25,7 @@ import {
 import { subjects } from './data.js';
 import './poster.js';
 import { cmsCanvasHtml, cmsInspectorHtml, mountCms, renderCmsReadOnly } from './cms.js';
+import { openMapPicker, mountInlineMiniMap } from './map-picker.js';
 const dateValue = (date) => new Date(+date + 7 * 3600000).toISOString().slice(0, 16);
 const normalizeHexColor = (val, fallback = '#111111') => {
   if (typeof val !== 'string') return fallback;
@@ -120,7 +121,9 @@ export function creator() {
   ]
     .map(([title, key]) => field(title, key, '', 'datetime-local', ''))
     .join('')}</fieldset>
-  <fieldset class="stack location-summary"><legend>Location and summary</legend>${field('Venue', 'venue', '', 'text', 'required maxlength="200" placeholder="Venue name and address"')}
+  <fieldset class="stack location-summary"><legend>Location and summary</legend><div class="venue-field-row">${field('Venue', 'venue', '', 'text', 'required maxlength="200" placeholder="Venue name and address"')}${btn(icon('maximize-2', 14) + ' Expand', 'pickMap', '', 'map-pick-btn')}</div>
+  <input type="hidden" name="venueLat"><input type="hidden" name="venueLng">
+  <div class="inline-map-box" id="venueMiniMap"></div>
   ${toggle('Reveal address only after booking', 'hideVenue')}
   <div class="description-field">${area('Short summary', 'description', '', 'required placeholder="What can guests expect?"')}</div>
   </fieldset>
@@ -180,6 +183,31 @@ changes.pricingType = (b) => {
   const paid = $('#paid');
   paid.hidden = b.value === '0';
   for (const el of paid.querySelectorAll('input,select')) el.disabled = paid.hidden;
+};
+actions.pickMap = () => {
+  const f = draft();
+  if (!f?.venue) return;
+  openMapPicker(f.venue, {
+    latInput: f.venueLat,
+    lngInput: f.venueLng,
+    onConfirm: ({ lat, lng }) => {
+      const box = $('#venueMiniMap');
+      if (box) {
+        mountInlineMiniMap(box, {
+          lat,
+          lng,
+          editable: true,
+          venueInput: f.venue,
+          onPick: (p) => {
+            f.venueLat.value = String(p.lat);
+            f.venueLng.value = String(p.lng);
+            if (p.address) f.venue.value = p.address;
+            f.venue.dispatchEvent(new Event('input', { bubbles: true }));
+          },
+        });
+      }
+    },
+  });
 };
 actions.idea = () =>
   modal(
@@ -361,6 +389,23 @@ export function mountCreator() {
     update();
   };
   mountCustomSelects(f.title.form);
+  const miniMapBox = f.title.form.querySelector('#venueMiniMap');
+  if (miniMapBox) {
+    mountInlineMiniMap(miniMapBox, {
+      lat: f.venueLat?.value,
+      lng: f.venueLng?.value,
+      editable: true,
+      venueInput: f.venue,
+      onPick: ({ lat, lng, address }) => {
+        if (f.venueLat) f.venueLat.value = String(lat);
+        if (f.venueLng) f.venueLng.value = String(lng);
+        if (address) {
+          f.venue.value = address;
+          f.venue.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      },
+    });
+  }
   mountCms(f.title.form, () => {
     delete f.title.form.dataset.submissionId;
     const status = $('.draft-status');
@@ -547,6 +592,8 @@ actions.reviseEvent = async (id, button) => {
       pricingType: r.pricingType === 'PAID' ? '1' : '0',
       ticketPrice: r.ticketPrice || '',
       themeColor: r.themeColor || '#111111',
+      venueLat: r.venueLat != null ? String(r.venueLat) : '',
+      venueLng: r.venueLng != null ? String(r.venueLng) : '',
       contentBlocks: typeof r.contentJson === 'string' ? r.contentJson : '[]',
       coverKey: r.bannerUrl?.startsWith('media/')
         ? r.bannerUrl

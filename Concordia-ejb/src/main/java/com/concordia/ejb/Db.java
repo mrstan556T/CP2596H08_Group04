@@ -191,6 +191,7 @@ final class Db {
 
     private Boolean hasThemeColor;
     private Boolean hasContentJson;
+    private Boolean hasCoordinates;
 
     boolean hasThemeColor() throws SQLException {
         if (hasThemeColor == null)
@@ -208,6 +209,15 @@ final class Db {
                                     .getInt("ok")
                             == 1;
         return hasContentJson;
+    }
+
+    boolean hasCoordinates() throws SQLException {
+        if (hasCoordinates == null)
+            hasCoordinates =
+                    one("SELECT IIF(COL_LENGTH('dbo.Events','Latitude') IS NOT NULL AND COL_LENGTH('dbo.Events','Longitude') IS NOT NULL,1,0) ok")
+                                    .getInt("ok")
+                            == 1;
+        return hasCoordinates;
     }
 
     JsonObject policy() throws SQLException {

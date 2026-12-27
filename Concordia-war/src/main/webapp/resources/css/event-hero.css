@@ -1695,3 +1695,351 @@ body .member-page.page-create .cms-icon-btn.cms-danger:hover {
   padding-top: 18px;
   border-top: 1px solid #e4e4e7;
 }
+
+/* ===== Google Maps Venue Picker ===== */
+.page-create .write-event .venue-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+  width: 100%;
+}
+
+body .member-page.page-create .write-event .map-pick-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 9px;
+  background: #fafafa;
+  color: #111111;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  outline: none;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+body .member-page.page-create .write-event .map-pick-btn:hover {
+  border-color: #111111;
+  background: #f4f4f5;
+}
+
+dialog.map-picker-dialog {
+  width: min(760px, 94vw);
+  max-width: 94vw;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.map-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.map-picker-status {
+  margin: 0;
+  padding: 20px 0;
+  text-align: center;
+  font-size: 13.5px;
+  color: #52525b;
+}
+
+.map-picker-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 28px 20px;
+  border: 1.5px dashed #d4d4d8;
+  border-radius: 12px;
+  background: #fafafa;
+  text-align: center;
+  color: #52525b;
+}
+
+.map-picker-empty strong {
+  font-size: 15px;
+  color: #111111;
+}
+
+.map-picker-empty p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  max-width: 48ch;
+}
+
+.map-picker-search input {
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 9px;
+  background: #fafafa;
+  color: #111111;
+  font-size: 13px;
+  box-sizing: border-box;
+  outline: none;
+  box-shadow: none;
+}
+
+.map-picker-search input:focus {
+  border-color: #111111;
+  background: #ffffff;
+}
+
+.map-picker-canvas {
+  width: 100%;
+  height: min(420px, 56vh);
+  border-radius: 12px;
+  border: 1px solid #e4e4e7;
+  overflow: hidden;
+  background: #f4f4f5;
+}
+
+.map-picker-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.map-picker-selected {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.map-picker-selected small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #71717a;
+}
+
+.map-picker-selected strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: #111111;
+  overflow-wrap: anywhere;
+}
+
+.map-picker-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.map-picker-actions button {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid #d4d4d8;
+  border-radius: 9px;
+  background: #ffffff;
+  color: #111111;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.map-picker-actions button.primary {
+  background: #111111;
+  border-color: #111111;
+  color: #ffffff;
+}
+
+.map-picker-actions button.primary:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Ensure Google Places Autocomplete floats above modal dialog */
+.pac-container {
+  z-index: 99999 !important;
+  border-radius: 10px;
+  border: 1px solid #e4e4e7;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.12);
+  font-family: "Be Vietnam Pro", system-ui, sans-serif;
+}
+
+@media (max-width: 520px) {
+  .page-create .write-event .venue-field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .map-picker {
+    min-width: 0;
+    width: 100%;
+  }
+  .map-picker-canvas {
+    height: 280px;
+  }
+}
+
+/* ===== Inline Pinned Mini Map ===== */
+.inline-map-box {
+  border: 1px solid #e4e4e7;
+  border-radius: 11px;
+  overflow: hidden;
+  background: #fafafa;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.mini-map-canvas {
+  width: 100%;
+  height: 200px;
+  background: #f4f4f5;
+}
+
+.mini-map-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-top: 1px solid #ececef;
+  background: #ffffff;
+  font-size: 11.5px;
+  color: #52525b;
+}
+
+.mini-map-coords {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: #27272a;
+}
+
+.mini-map-link {
+  color: #111111;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.mini-map-state,
+.mini-map-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 16px 12px;
+  font-size: 12px;
+  color: #52525b;
+  text-align: center;
+  line-height: 1.45;
+}
+
+.mini-map-empty code {
+  font-family: "JetBrains Mono", ui-monospace, monospace;
+  font-size: 11px;
+  background: #ececef;
+  padding: 1px 4px;
+  border-radius: 4px;
+  color: #111111;
+}
+
+/* ===== Leaflet Map Controls & Search Results ===== */
+.cc-map-pin {
+  background: transparent;
+  border: 0;
+}
+
+.map-picker-search-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.map-picker-search-row input {
+  width: 100%;
+  height: 40px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid #d4d4d8;
+  border-radius: 9px;
+  background: #fafafa;
+  color: #111111;
+  font-size: 13px;
+  box-sizing: border-box;
+  outline: none;
+  box-shadow: none;
+}
+
+.map-picker-search-row input:focus {
+  border-color: #111111;
+  background: #ffffff;
+}
+
+.map-picker-search-row button {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid #111111;
+  border-radius: 9px;
+  background: #111111;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.map-search-results {
+  list-style: none;
+  margin: -4px 0 0;
+  padding: 4px;
+  max-height: 160px;
+  overflow-y: auto;
+  border: 1px solid #e4e4e7;
+  border-radius: 10px;
+  background: #ffffff;
+}
+
+.map-search-results[hidden] {
+  display: none;
+}
+
+.map-search-results li {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  color: #27272a;
+  cursor: pointer;
+}
+
+.map-search-results li:hover:not(.is-empty) {
+  background: #f4f4f5;
+  color: #111111;
+}
+
+.map-search-results li.is-empty {
+  color: #71717a;
+  cursor: default;
+}
+
+.mini-map-canvas .leaflet-control-attribution {
+  font-size: 9px;
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.mini-map-canvas .leaflet-control-zoom a {
+  width: 24px;
+  height: 24px;
+  line-height: 24px;
+  font-size: 14px;
+  color: #111111;
+}

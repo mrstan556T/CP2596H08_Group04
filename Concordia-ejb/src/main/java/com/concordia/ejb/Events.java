@@ -48,7 +48,10 @@ SELECT CONVERT(varchar,e.EventID) id, CONVERT(varchar,e.CategoryID) categoryId,
     static String fields(Db d) throws SQLException {
         return FIELDS
                 + (d.hasThemeColor() ? ",e.ThemeColor themeColor " : ",'#111111' themeColor ")
-                + (d.hasContentJson() ? ",e.ContentJson contentJson " : ",'[]' contentJson ");
+                + (d.hasContentJson() ? ",e.ContentJson contentJson " : ",'[]' contentJson ")
+                + (d.hasCoordinates()
+                        ? ",e.Latitude venueLat,e.Longitude venueLng "
+                        : ",NULL venueLat,NULL venueLng ");
     }
 
     static JsonObject options(Db d, JsonObject row) throws Exception {
@@ -720,6 +723,29 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
                     contentJson,
                     id,
                     d.uid);
+        }
+        if (d.hasCoordinates()
+                && e.input.containsKey("venueLat")
+                && e.input.containsKey("venueLng")) {
+            var latVal = e.input.get("venueLat");
+            var lngVal = e.input.get("venueLng");
+            if (latVal instanceof JsonNumber ln && lngVal instanceof JsonNumber gn) {
+                double lat = ln.doubleValue();
+                double lng = gn.doubleValue();
+                if (Double.isFinite(lat)
+                        && Double.isFinite(lng)
+                        && lat >= -90
+                        && lat <= 90
+                        && lng >= -180
+                        && lng <= 180) {
+                    d.update(
+                            "UPDATE Events SET Latitude=?,Longitude=? WHERE EventID=? AND HostID=?",
+                            BigDecimal.valueOf(lat).setScale(6, RoundingMode.HALF_UP),
+                            BigDecimal.valueOf(lng).setScale(6, RoundingMode.HALF_UP),
+                            id,
+                            d.uid);
+                }
+            }
         }
         String banner = Media.banner(d.s("bannerFile"), id);
         if (banner != null) {

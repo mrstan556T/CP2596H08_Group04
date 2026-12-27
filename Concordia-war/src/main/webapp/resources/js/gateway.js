@@ -62,11 +62,15 @@ export function eventPayload(form) {
     const parsed = JSON.parse(rawBlocks);
     if (Array.isArray(parsed)) contentBlocks = parsed;
   } catch {}
+  const parsedLat = fields.venueLat !== '' && fields.venueLat != null ? Number(fields.venueLat) : null;
+  const parsedLng = fields.venueLng !== '' && fields.venueLng != null ? Number(fields.venueLng) : null;
   const payload = {
     ...(fields.revisionId ? { revisionId: fields.revisionId, version: fields.revisionVersion } : {}),
     timeZone: 'Asia/Ho_Chi_Minh',
     currency: 'USD',
     themeColor,
+    venueLat: Number.isFinite(parsedLat) ? parsedLat : null,
+    venueLng: Number.isFinite(parsedLng) ? parsedLng : null,
     contentBlocks,
     terms: fields.terms?.trim() || '',
     ...Object.fromEntries(
