@@ -354,23 +354,21 @@ final class Assistant {
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(builder.build().toString()))
                         .build();
-        try (var client = HttpClient.newBuilder().sslContext(Tls.context()).build()) {
-            var result = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (result.statusCode() != 200) {
-                System.getLogger("Concordia")
-                        .log(System.Logger.Level.WARNING, "Gemini HTTP {0}", result.statusCode());
-                throw new Unavailable("AI service unavailable.");
-            }
-            var parsed = parse(result.body());
-            var candidates = parsed.getJsonArray("candidates");
-            if (candidates == null || candidates.isEmpty())
-                throw new Unavailable("AI service unavailable.");
-            var content = candidates.getJsonObject(0).getJsonObject("content");
-            var parts = content == null ? null : content.getJsonArray("parts");
-            if (parts == null || parts.isEmpty() || !parts.getJsonObject(0).containsKey("text"))
-                throw new Unavailable("AI service unavailable.");
-            return parts.getJsonObject(0).getString("text").strip();
+        var result = Tls.httpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        if (result.statusCode() != 200) {
+            System.getLogger("Concordia")
+                    .log(System.Logger.Level.WARNING, "Gemini HTTP {0}", result.statusCode());
+            throw new Unavailable("AI service unavailable.");
         }
+        var parsed = parse(result.body());
+        var candidates = parsed.getJsonArray("candidates");
+        if (candidates == null || candidates.isEmpty())
+            throw new Unavailable("AI service unavailable.");
+        var content = candidates.getJsonObject(0).getJsonObject("content");
+        var parts = content == null ? null : content.getJsonArray("parts");
+        if (parts == null || parts.isEmpty() || !parts.getJsonObject(0).containsKey("text"))
+            throw new Unavailable("AI service unavailable.");
+        return parts.getJsonObject(0).getString("text").strip();
     }
 
     private static JsonArray parseHistory(JsonObject input) {

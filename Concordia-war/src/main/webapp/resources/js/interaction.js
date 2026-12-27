@@ -53,9 +53,10 @@ document.addEventListener(
 );
 
 document.addEventListener('keydown', (e) => {
-  const menu = e.target.closest('#me');
+  const menu = e.target.closest('details#me');
   if (!menu) return;
   const trigger = menu.querySelector('summary');
+  if (!trigger) return;
   if (e.key === 'Escape') {
     menu.open = false;
     trigger.focus();
@@ -65,6 +66,7 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   menu.open = true;
   const links = [...menu.querySelectorAll('a,button')];
+  if (!links.length) return;
   const i = links.indexOf(e.target);
   const next =
     e.key === 'Home'
@@ -77,6 +79,6 @@ document.addEventListener('keydown', (e) => {
   links[(next + links.length) % links.length].focus();
 });
 document.addEventListener('focusin', (e) => {
-  const menu = document.querySelector('#me[open]');
+  const menu = document.querySelector('details#me[open]');
   if (menu && !menu.contains(e.target)) menu.open = false;
 });

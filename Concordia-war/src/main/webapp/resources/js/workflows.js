@@ -1,6 +1,13 @@
 import { mountRecords } from './records.js';
 import { request } from './gateway.js';
+import { getCachedProfile, peekProfile } from './home-sections.js';
+import { syncProfileSummary } from './member.js';
 import { actions, forms, modal, btn, field, form, toast, esc, $, showUnavailable } from './ui.js';
+
+let policiesCache = null;
+document.addEventListener('sessionchange', () => {
+  policiesCache = null;
+});
 
 function bind(key, op, submit, payload = (f) => new FormData(f)) {
   forms[key] = async (f) => {
@@ -10,6 +17,7 @@ function bind(key, op, submit, payload = (f) => new FormData(f)) {
     const output = $('.feedback', f);
     output.textContent = 'Working…';
     button.disabled = true;
+    button.dataset.busy = 'true';
     try {
       const result = await request(op, payload(f));
       if (!f.isConnected || f.closest('dialog:not([open])')) return;
@@ -20,6 +28,7 @@ function bind(key, op, submit, payload = (f) => new FormData(f)) {
       output.textContent = 'Unable to confirm the request. Check your records before retrying.';
     } finally {
       button.disabled = false;
+      delete button.dataset.busy;
     }
   };
 }
@@ -32,10 +41,14 @@ const saved = (status, message) => (r, f) => {
   }
   if (['profile', 'policies'].includes(f.dataset.form)) {
     f.querySelector('[name=version]')?.remove();
-    hydrateForms();
+    if (f.dataset.form === 'profile') document.dispatchEvent(new Event('profilechange'));
+    if (f.dataset.form === 'policies') policiesCache = null;
+    hydrateForms(true);
   }
-  if (['policies', 'moderator', 'voucher', 'achievement', 'wheel', 'publishGame'].includes(f.dataset.form))
+  if (['policies', 'moderator', 'voucher', 'achievement', 'wheel', 'publishGame'].includes(f.dataset.form)) {
+    document.dispatchEvent(new Event('recordschange'));
     mountRecords();
+  }
   toast(message);
 };
 for (const [name, op, status, message] of [
@@ -153,39 +166,65 @@ bind('changeOtp', 'profile.passwordConfirm', (r) => {
   if (r.status !== 'UPDATED') throw Error();
   actions.signOut();
 });
-export async function hydrateForms() {
-  const form = $('[data-form=profile],[data-form=policies]');
-  if (!form) return;
-  const profile = form.dataset.form === 'profile';
-  const fields = Array.from(form.elements);
-  fields.forEach((el) => (el.disabled = true));
-  const msg = $('.feedback', form);
-  msg.textContent = 'Loading…';
-  try {
-    const data = await request(profile ? 'profile.get' : 'policies.get', {});
-    if (!form.isConnected) return;
-    if (!data || data.version == null) throw new Error();
-    for (const el of fields) {
-      if (el.name && el.type !== 'file' && Object.hasOwn(data, el.name)) el.value = data[el.name] ?? '';
-      el.disabled = false;
-    }
-    const version = document.createElement('input');
-    version.type = 'hidden';
-    version.name = 'version';
-    version.value = data.version;
-    form.append(version);
-    if (profile && data.avatarUrl && $('[data-preview=avatarFile]', form)) {
+function applyFormData(form, fields, profile, data) {
+  for (const el of fields) {
+    if (el.name && el.type !== 'file' && Object.hasOwn(data, el.name)) el.value = data[el.name] ?? '';
+    el.disabled = false;
+  }
+  form.querySelector('[name=version]')?.remove();
+  const version = document.createElement('input');
+  version.type = 'hidden';
+  version.name = 'version';
+  version.value = data.version;
+  form.append(version);
+  if (profile) {
+    syncProfileSummary(data);
+    if (data.avatarUrl && $('[data-preview=avatarFile]', form)) {
       const avatar = $('[data-preview=avatarFile]', form);
       avatar.src = data.avatarUrl;
       avatar.hidden = false;
     }
+  }
+}
+
+export async function hydrateForms(force = false) {
+  const form = $('[data-form=profile],[data-form=policies]');
+  if (!form) return;
+  const profile = form.dataset.form === 'profile';
+  const fields = Array.from(form.elements);
+  const msg = $('.feedback', form);
+  const cached = !force ? (profile ? peekProfile() : policiesCache) : null;
+  if (cached && cached.version != null) {
+    applyFormData(form, fields, profile, cached);
+    msg.textContent = '';
+    if (!profile) {
+      request('policies.get', {})
+        .then((fresh) => {
+          if (!fresh || fresh.version == null) return;
+          policiesCache = fresh;
+          if (form.isConnected && JSON.stringify(fresh) !== JSON.stringify(cached)) {
+            applyFormData(form, fields, false, fresh);
+          }
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+  fields.forEach((el) => (el.disabled = true));
+  msg.textContent = 'Loading…';
+  try {
+    const data = profile ? await getCachedProfile(force) : await request('policies.get', {});
+    if (!form.isConnected) return;
+    if (!data || data.version == null) throw new Error();
+    if (!profile) policiesCache = data;
+    applyFormData(form, fields, profile, data);
     msg.textContent = '';
   } catch {
     msg.textContent = 'Current values unavailable. ';
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.textContent = 'Retry';
-    retry.onclick = hydrateForms;
+    retry.onclick = () => hydrateForms(true);
     msg.append(retry);
   }
 }

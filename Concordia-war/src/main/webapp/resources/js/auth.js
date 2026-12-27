@@ -39,7 +39,10 @@ const destinations = {
   ADMIN: 'admin/overview',
   MANAGEMENT: 'admin/overview',
 };
-let role, userId;
+let role,
+  userId,
+  activeAuthTab = 'register';
+export const authTab = () => activeAuthTab;
 export function localScope() {
   return role ? '.user.' + encodeURIComponent(userId) : '';
 }
@@ -52,6 +55,9 @@ const localUser = (id) => {
 export function roleHome() {
   return destinations[role];
 }
+export const isStaff = () => Boolean(role && role !== 'MEMBER');
+export const roleLabel = () =>
+  role === 'MODERATOR' ? 'Moderator' : role === 'ADMIN' || role === 'MANAGEMENT' ? 'Management' : '';
 export async function restoreSession() {
   const session = await request('auth.session', {});
   if (session?.status === 'ANONYMOUS') role = undefined;
@@ -78,6 +84,9 @@ actions.signOut = async () => {
   }
 };
 function portal(mode, challengeId, returnEvent) {
+  activeAuthTab = mode === 'register' ? 'register' : 'login';
+  const actionsGroup = $('#bar .account-actions');
+  if (actionsGroup) actionsGroup.dataset.active = activeAuthTab;
   const old = $('.auth[open]');
   const previous = old?.querySelector('[name=email]')?.value.trim() || old?.dataset.accountId || '';
   const resetting = mode === 'resetRequest' || mode === 'resetConfirm';
@@ -200,8 +209,6 @@ function portal(mode, challengeId, returnEvent) {
     $('.account-content', d).innerHTML = content;
     assignIds(d);
     d.scrollTop = 0;
-  } else {
-    $('.modalbar button', d).textContent = 'Close';
   }
   if (resetting) d.dataset.accountId = previous;
   else delete d.dataset.accountId;
@@ -241,7 +248,11 @@ async function authenticate(form) {
   const op = form.dataset.form;
   const button = $('button[type=submit]', form);
   if (button.disabled) return;
+  const originalLabel = button.textContent;
   button.disabled = true;
+  button.dataset.busy = 'true';
+  button.textContent =
+    op === 'register' ? 'Creating account…' : op === 'verifyOtp' ? 'Verifying…' : 'Signing in…';
   try {
     const response = await request('auth.' + op, {
       ...Object.fromEntries(new FormData(form)),
@@ -295,6 +306,8 @@ async function authenticate(form) {
     output.textContent = error.reason || 'Could not verify your details. Please try again.';
   } finally {
     button.disabled = false;
+    delete button.dataset.busy;
+    button.textContent = originalLabel;
   }
 }
 forms.login = forms.register = forms.verifyOtp = authenticate;
@@ -304,8 +317,10 @@ forms.resetRequest = async (f) => {
   const submit = $('button[type=submit]', f),
     message = $('.feedback', f);
   if (submit.disabled) return;
-
+  const originalLabel = submit.textContent;
   submit.disabled = true;
+  submit.dataset.busy = 'true';
+  submit.textContent = 'Sending code…';
   try {
     const r = await request('auth.resetRequest', { email: f.elements.email.value });
     if (!f.isConnected || !f.closest('dialog').open) return;
@@ -315,12 +330,17 @@ forms.resetRequest = async (f) => {
     message.textContent = error.reason || 'Unable to request a code. Try again.';
   } finally {
     submit.disabled = false;
+    delete submit.dataset.busy;
+    submit.textContent = originalLabel;
   }
 };
 forms.resetConfirm = async (f) => {
   const submit = $('button[type=submit]', f);
   if (submit.disabled) return;
+  const originalLabel = submit.textContent;
   submit.disabled = true;
+  submit.dataset.busy = 'true';
+  submit.textContent = 'Updating password…';
   try {
     const r = await request('auth.resetConfirm', {
       challengeId: f.dataset.challengeId,
@@ -335,5 +355,7 @@ forms.resetConfirm = async (f) => {
     $('.feedback', f).textContent = 'Unable to reset your password. Check the code or request a new one.';
   } finally {
     submit.disabled = false;
+    delete submit.dataset.busy;
+    submit.textContent = originalLabel;
   }
 };

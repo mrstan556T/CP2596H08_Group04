@@ -1,4 +1,5 @@
 import { records } from './records.js';
+import { peekRewards } from './home-sections.js';
 
 import { signedIn } from './auth.js';
 import { icon, modal, actions, field, select, form, btn, panel, $, $$, paint } from './ui.js';
@@ -23,12 +24,22 @@ const rules = [
 export function games() {
   if (!signedIn())
     return `<div class="join-rewards"><h3>Play, earn and redeem</h3><p>Sign in to check in daily, play games and exchange coins for vouchers.</p>${btn('Sign in', 'auth', 'login', 'primary')}</div>`;
+  const r = peekRewards();
+  const bal = r && Number.isSafeInteger(r.balance) ? r.balance.toLocaleString('en-US') : '—';
+  const streak = r && Number.isSafeInteger(r.streak) ? `${r.streak}-day streak` : '&nbsp;';
+  const dailyCoins =
+    r && Number.isSafeInteger(r.dailyCheckinCoins) ? `${r.dailyCheckinCoins} coins` : 'coins';
+  const baseCoins =
+    r && Number.isSafeInteger(r.maxMiniGameRewardPerPlay)
+      ? `up to ${r.maxMiniGameRewardPerPlay} base coins`
+      : 'base coins';
+  const claimed = r?.dailyClaimed === true;
   return `<section class="arc-balance">
- <div><span>${icon('coins', 20)} Coin balance</span><strong data-game-balance aria-live="polite">—</strong><a href="#/member/store">Browse rewards ${icon('arrow-right', 16)}</a></div>
- <div class="arc-check"><span>${icon('calendar-check', 20)} Daily check-in</span><b data-streak></b><p>Check in daily to collect <span data-checkin-coins>coins</span>. Resets at midnight in Vietnam.</p>
- ${btn('Check in today', 'attendance', '', 'primary')}</div>
+ <div><span>${icon('coins', 20)} Coin balance</span><strong data-game-balance aria-live="polite">${bal}</strong><a href="#/member/store">Browse rewards ${icon('arrow-right', 16)}</a></div>
+ <div class="arc-check"><span>${icon('calendar-check', 20)} Daily check-in</span><b data-streak>${streak}</b><p>Check in daily to collect <span data-checkin-coins>${dailyCoins}</span>. Resets at midnight in Vietnam.</p>
+ ${btn(claimed ? 'Checked in today' : 'Check in today', 'attendance', '', 'primary', claimed ? 'disabled' : '')}</div>
  </section>
- <section class="arc-library"><h2>Mini-games</h2><p>Earn <span data-base-coins>base coins</span> per game each day.${''}</p>
+ <section class="arc-library"><h2>Mini-games</h2><p>Earn <span data-base-coins>${baseCoins}</span> per game each day.${''}</p>
  <div class="arc-shelf">${modes.map((mode, i) => btn(illustration(i) + `<span class="arc-caption"><strong>${mode}</strong><small>${['Spin for coins', 'Test your knowledge', 'Solve the clues'][i]}</small>${icon('arrow-up-right', 21)}</span>`, 'showGame', i)).join('')}</div>
  <details><summary>How rewards work</summary><p>Each game counts once on the day you finish, even if you score zero. Your highest eligible attendance tier adds a bonus to your first qualifying game of the day. Coins cannot be exchanged for cash.</p><a href="#/member/achievements">View milestones</a></details></section>`;
 }

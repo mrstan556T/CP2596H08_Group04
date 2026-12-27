@@ -2,7 +2,12 @@ import { refundLimit, releasable, usd } from './rules.js';
 import { request } from './gateway.js';
 import { $, $$, esc, table, btn, area, modal, paint, toast, select } from './ui.js';
 
-export const records = (name, offline = '') => `<div data-records="${name}" role="status">Loading…</div>`;
+export const records = (name, offline = '') =>
+  `<div data-records="${name}" role="status"><div class="cc-skel-table" aria-label="Loading records"></div></div>`;
+const recordCache = new Map();
+document.addEventListener('sessionchange', () => recordCache.clear());
+document.addEventListener('ledgerchange', () => recordCache.clear());
+document.addEventListener('recordschange', () => recordCache.clear());
 const choices = {
   attendance: { VERIFY_ATTENDANCE: 'Verify attendance evidence', REQUEST_EVIDENCE: 'Request more evidence' },
   cases: { RECORD_VIOLATION: 'Record violation', VERIFY: 'Verify evidence', ESCALATE: 'Refer to Management' },
@@ -59,10 +64,11 @@ async function refresh(root) {
     root.textContent = 'Choose a hosted event above to view its report.';
     return;
   }
-  root.textContent = 'Loading…';
-  try {
-    const response = await request('records.list', { view: key, ...params }, controller.signal);
-    if (controller.signal.aborted || !root.isConnected) return;
+  const cacheable =
+    ['ledger', 'coins'].includes(key) || ['moderator', 'admin'].includes(params.zone);
+  const cacheKey = cacheable ? JSON.stringify({ key, ...params }) : null;
+  const cached = cacheKey ? recordCache.get(cacheKey) : null;
+  const paintResponse = (response) => {
     const { columns, rows, totals } = response;
     if (!Array.isArray(columns) || !columns.length || !Array.isArray(rows)) throw new Error();
     if (key === 'report' && document.body.dataset.zone === 'moderator' && response.scope !== 'AGGREGATE')
@@ -154,8 +160,22 @@ async function refresh(root) {
       (b) => (b.onclick = () => review(root, rows[b.dataset.id], allowed[b.dataset.id])),
     );
     paint();
-  } catch {
+  };
+  if (cached) {
+    try {
+      paintResponse(cached);
+    } catch {}
+  } else {
+    root.innerHTML = '<div class="cc-skel-table" aria-label="Loading records"></div>';
+  }
+  try {
+    const response = await request('records.list', { view: key, ...params }, controller.signal);
     if (controller.signal.aborted || !root.isConnected) return;
+    const changed = !cached || JSON.stringify(response) !== JSON.stringify(cached);
+    if (cacheKey) recordCache.set(cacheKey, response);
+    if (changed) paintResponse(response);
+  } catch {
+    if (cached || controller.signal.aborted || !root.isConnected) return;
     root.innerHTML = '<p>Records unavailable.</p>' + btn('Retry', 'recordRetry');
     $('button', root).onclick = () => refresh(root);
   }
@@ -176,6 +196,7 @@ function review(root, row, allowed) {
     $('form', d).before(show);
     show.onclick = async () => {
       show.disabled = true;
+      show.dataset.busy = 'true';
       try {
         const r = await request('support.evidence', { id: row.id, appeal });
         const image = new Image();
@@ -186,6 +207,8 @@ function review(root, row, allowed) {
       } catch {
         show.textContent = 'Unable to load evidence. Retry';
         show.disabled = false;
+      } finally {
+        delete show.dataset.busy;
       }
     };
   }
@@ -196,6 +219,7 @@ function review(root, row, allowed) {
       b = $('button', f);
     if (b.disabled) return;
     b.disabled = true;
+    b.dataset.busy = 'true';
     try {
       if (!allowed.includes(f.elements.decision.value) || !eligible(view, f.elements.decision.value, row))
         throw Error();
@@ -217,10 +241,13 @@ function review(root, row, allowed) {
         reason: f.elements.reason.value.trim(),
       });
       if (result?.id !== row.id || result.status !== 'RECORDED') throw new Error();
+      recordCache.clear();
       d.close();
       toast('Decision recorded.');
     } catch {
       $('.feedback', f).textContent = 'Decision unconfirmed. Check the latest status.';
+    } finally {
+      delete b.dataset.busy;
     }
     if (root.isConnected) refresh(root);
   };
@@ -308,16 +335,20 @@ function mountSettlement(root, rows) {
       const submit = $('button',form);
       if (submit.disabled) return;
       submit.disabled = true;
+      submit.dataset.busy = 'true';
       form.elements.reason.readOnly = true;
       try {
         const receipt = await request('settlement.confirm', {requestKey,items,reason:form.elements.reason.value.trim()});
         if (receipt.status !== 'POSTED' || receipt.count !== items.length) throw Error();
+        recordCache.clear();
         dialog.close();
         toast('Released · Audit reference ' + receipt.auditId);
         if (root.isConnected) refresh(root);
       } catch {
         $('.feedback',form).textContent = 'Release unconfirmed. Retry the same batch or close and refresh to check holds.';
         submit.disabled = false;
+      } finally {
+        delete submit.dataset.busy;
       }
     };
   };

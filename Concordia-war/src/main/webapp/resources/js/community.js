@@ -1,10 +1,10 @@
 import { mountRewards, mountAchievements } from './rewards.js';
-import { accountControl, signedIn, roleHome } from './auth.js';
-import { loadTickets } from './admission.js';
+import { accountControl, signedIn, roleHome, isStaff, roleLabel, authTab } from './auth.js';
+import { loadTickets, cachedTicketsHtml } from './admission.js';
 
 import { showDrafts } from './drafts.js';
 import { monthCounts, calendarPicks, savedEvents } from './discover.js';
-import { pageHeader, actions, btn, ib, icon, $, paint, empty } from './ui.js';
+import { pageHeader, actions, btn, ib, icon, esc, $, $$, paint, empty } from './ui.js';
 import { landing, mountLanding } from './landing.js';
 
 import { disputes, mountRequests } from './tickets.js';
@@ -30,44 +30,104 @@ export const pages = {
   wallet: ['My wallet', wallet],
   disputes: ['My cases', disputes],
 };
-const calendar = ['tickets', 'favorites'],
-  studio = ['events', 'create', 'attendees', 'checkin', 'hostReports'],
-  rewards = ['games', 'store', 'achievements'],
-  account = ['profile', 'settings', 'notifications', 'wallet', 'disputes'];
+const memberGroups = [
+  { key: 'calendar', title: 'My calendar', pages: ['tickets', 'favorites'] },
+  { key: 'studio', title: 'Host Studio', pages: ['events', 'create', 'attendees', 'checkin', 'hostReports'] },
+  { key: 'rewards', title: 'Rewards', pages: ['games', 'store', 'achievements'] },
+  { key: 'account', title: 'My account', pages: ['profile', 'wallet', 'notifications', 'disputes', 'settings'] },
+];
+const topNavGroup = (page) => {
+  if (['tickets', 'favorites'].includes(page)) return 'calendar';
+  if (['events', 'create', 'attendees', 'checkin', 'hostReports'].includes(page)) return 'studio';
+  if (['games', 'store', 'achievements'].includes(page)) return 'rewards';
+  return '';
+};
+const isAccountPage = (page) => ['profile', 'wallet', 'notifications', 'disputes', 'settings'].includes(page);
+const pageIcons = {
+  tickets: 'ticket',
+  create: 'plus',
+  hostReports: 'chart-column',
+  events: 'calendar-plus',
+  favorites: 'bookmark',
+  games: 'gamepad-2',
+  store: 'gift',
+  achievements: 'medal',
+  settings: 'settings',
+  notifications: 'bell',
+  profile: 'user-round',
+  wallet: 'wallet',
+  disputes: 'life-buoy',
+  checkin: 'scan-line',
+  attendees: 'users',
+};
 function link(page, text, active = false, cls = '') {
   return `<a href="#/member/${page}" class="${cls}" ${cls === 'saved-link' ? 'aria-label="Saved events"' : ''} ${page === 'create' ? 'aria-label="Create event"' : ''} ${active ? 'aria-current="page"' : ''}>${text}</a>`;
 }
-export function memberBar(page, guest = false, sound = false) {
-  const staff = roleHome() && !roleHome().startsWith('member/');
+export function memberBar(page, guest = false) {
+  const staff = isStaff();
+  const activeGroup = topNavGroup(page);
+  const memberNav = !guest && !staff;
   return `<a href="#/" class="brand"><span class="mark"></span>Concordia</a>
   <nav class="main-nav" aria-label="Main">
     <a href="#/member/discover" ${page === 'discover' ? 'aria-current="page"' : page === 'detail' ? 'aria-current="location"' : ''}>Discover</a>
-    ${staff ? `<a href="#/${roleHome()}">Workspace</a>` : btn('Create Event', 'creator', '', 'plain create-entry', page === 'create' ? 'aria-current="page"' : '')}
+    ${
+      staff
+        ? `<a href="#/${roleHome()}" class="staff-return-link">${icon('layout-dashboard', 16)}<span>Workspace</span></a>`
+        : memberNav
+          ? `<a href="#/member/tickets" data-nav="calendar" ${activeGroup === 'calendar' ? 'aria-current="page"' : ''}>My tickets</a>
+             <a href="#/member/events" data-nav="studio" ${activeGroup === 'studio' ? 'aria-current="page"' : ''}>Host Studio</a>
+             <a href="#/member/games" data-nav="rewards" ${activeGroup === 'rewards' ? 'aria-current="page"' : ''}>Rewards</a>`
+          : btn('Create Event', 'creator', '', 'plain create-entry', page === 'create' ? 'aria-current="page"' : '')
+    }
   </nav>
   <div class="tools">
     ${
       staff
-        ? accountControl()
+        ? `<span class="staff-preview-pill" title="Read-only preview of public pages">${icon('eye', 14)}<span>${esc(roleLabel())} · Read-only</span></span>${accountControl('staff-signout')}`
         : guest
-          ? `<div class="account-actions" role="group" aria-label="Account">${btn('Sign in', 'auth', 'login', 'login-link')}${btn('Sign up', 'auth', 'register', 'register-link')}</div>`
-          : `<details id="me"><summary aria-label="Account menu">${icon('user-round', 20)}</summary><div>
-      ${''}
-      ${link('notifications', icon('bell') + ' Notifications')}${link('settings', icon('settings') + ' Settings')}${link('tickets', icon('calendar-days') + ' My tickets')}${link('events', icon('calendar-plus') + ' Host Studio')}${link('favorites', icon('bookmark') + ' Saved')}${link('games', icon('gift') + ' Rewards')}${link('profile', icon('user') + ' Profile')}${link('wallet', icon('wallet') + ' Wallet')}${link('disputes', icon('life-buoy') + ' My cases')}
-      ${btn(icon('audio-lines') + ' Interface sounds', 'sound', '', sound ? 'active' : '')}
-      ${accountControl('plain')}</div></details>`
+          ? `<div class="account-actions" data-active="${authTab()}" role="group" aria-label="Account">${btn('Sign in', 'auth', 'login', 'login-link')}${btn('Sign up', 'auth', 'register', 'register-link')}</div>`
+          : `<a href="#/member/notifications" class="round notice-link" aria-label="Notifications" title="Notifications" ${page === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell', 18)}</a>
+      <a id="me" href="#/member/profile" class="round account-avatar" aria-label="Profile and account" title="Profile &amp; account" ${isAccountPage(page) ? 'aria-current="page"' : ''}>${icon('user-round', 20)}</a>`
     }
   </div>`;
+}
+export function syncMemberBar(page, showGuide = false) {
+  const bar = $('#bar');
+  if (!bar) return;
+  const discoverLink = $('nav.main-nav a[href="#/member/discover"]', bar);
+  if (discoverLink) {
+    if (page === 'discover') discoverLink.setAttribute('aria-current', 'page');
+    else if (page === 'detail') discoverLink.setAttribute('aria-current', 'location');
+    else discoverLink.removeAttribute('aria-current');
+  }
+  const activeGroup = topNavGroup(page);
+  for (const navLink of $$('nav.main-nav a[data-nav]', bar)) {
+    if (navLink.dataset.nav === activeGroup) navLink.setAttribute('aria-current', 'page');
+    else navLink.removeAttribute('aria-current');
+  }
+  const createBtn = $('nav.main-nav button.create-entry', bar);
+  if (createBtn) {
+    if (page === 'create') createBtn.setAttribute('aria-current', 'page');
+    else createBtn.removeAttribute('aria-current');
+  }
+  const noticeLink = $('.notice-link', bar);
+  if (noticeLink) {
+    if (page === 'notifications') noticeLink.setAttribute('aria-current', 'page');
+    else noticeLink.removeAttribute('aria-current');
+  }
+  const profileLink = $('a#me', bar);
+  if (profileLink) {
+    if (isAccountPage(page)) profileLink.setAttribute('aria-current', 'page');
+    else profileLink.removeAttribute('aria-current');
+  }
+  const guide = $('.guide-entry', bar);
+  if (guide) guide.hidden = !showGuide;
 }
 document.addEventListener('click', (e) => {
   if (e.target.closest('#bar nav a[href="#/member/discover"]') && $('#discover')) {
     e.preventDefault();
     actions.scroll('upcoming');
   }
-  const menu = $('#me');
-  if (menu && (!menu.contains(e.target) || e.target.closest('a,button'))) menu.open = false;
-});
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && $('#me')) $('#me').open = false;
 });
 const descriptions = {
   tickets: 'Choose a date to see your tickets and events in Can Tho.',
@@ -85,49 +145,66 @@ const descriptions = {
   checkin: 'Scan tickets and confirm attendance at the door.',
   attendees: 'Review registrations and manage your guest list.',
 };
+function groupFor(id) {
+  return memberGroups.find((g) => g.pages.includes(id)) || memberGroups[0];
+}
+function navLinksHtml(group, activeId) {
+  return group.pages.map((k) => link(k, icon(pageIcons[k]) + pages[k][0], activeId === k)).join('');
+}
+function memberBodyHtml(id) {
+  return `${id === 'create' ? '' : pageHeader(pages[id][0], descriptions[id])}${pages[id][1](id)}`;
+}
+function sidebarFooterHtml(group) {
+  return group.key === 'account'
+    ? `<div class="sidebar-footer"><hr class="sidebar-sep">${btn(icon('log-out') + ' Sign out', 'signOut', '', 'plain sidebar-signout')}</div>`
+    : '';
+}
 export function memberPage(id) {
   if (id === 'discover') return landing();
   if (!signedIn() && id !== 'tickets')
     return `<div class="sheet">${pageHeader(pages[id][0], 'Sign in to continue.')}<div>${btn('Sign in', 'auth', 'login', 'primary')}</div></div>`;
 
-  const group = [calendar, rewards, account, studio].find((g) => g.includes(id));
-  const title =
-    group === calendar
-      ? 'My calendar'
-      : group === rewards
-        ? 'Rewards'
-        : group === account
-          ? 'My account'
-          : 'Host Studio';
-  const icons = {
-    tickets: 'ticket',
-    create: 'plus',
-    hostReports: 'chart-column',
-    events: 'calendar-plus',
-    favorites: 'bookmark',
-    games: 'gamepad-2',
-    store: 'gift',
-    achievements: 'medal',
-    settings: 'settings',
-    notifications: 'bell',
-    profile: 'user-round',
-    wallet: 'wallet',
-    disputes: 'life-buoy',
-    checkin: 'scan-line',
-    attendees: 'users',
-  };
-  const controls =
-    group === studio && id !== 'events'
-      ? link('events', icon('arrow-left') + ' Back to hosting', false, 'back-hosting')
-      : '';
-  const content = pages[id][1](id);
+  const group = groupFor(id);
   return `<div class="member-page page-${id}">
-    <header class="page-heading"><strong>${title}</strong><nav aria-label="${title}">${group
-
-      .map((k) => link(k, icon(icons[k]) + pages[k][0], id === k))
-      .join('')}</nav></header>
-    <div class="member-body stack">${id === 'create' ? '' : pageHeader(pages[id][0], descriptions[id], controls)}${content}</div>
+    <header class="page-heading" data-group="${group.key}"><strong>${group.title}</strong><nav aria-label="${group.title}">${navLinksHtml(group, id)}</nav>${sidebarFooterHtml(group)}</header>
+    <div class="member-body stack">${memberBodyHtml(id)}</div>
   </div>`;
+}
+export function patchMemberPage(id) {
+  const shell = $('#main > .member-page');
+  if (!shell) return false;
+  const heading = shell.querySelector(':scope > .page-heading');
+  const body = shell.querySelector(':scope > .member-body');
+  if (!heading || !body) return false;
+
+  const group = groupFor(id);
+  shell.className = `member-page page-${id}`;
+  if (heading.dataset.group === group.key) {
+    const targetHash = '#/member/' + id;
+    for (const a of $$('nav a', heading)) {
+      if (a.getAttribute('href') === targetHash) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+  } else {
+    heading.dataset.group = group.key;
+    const titleEl = heading.querySelector(':scope > strong');
+    if (titleEl) titleEl.textContent = group.title;
+    const nav = heading.querySelector(':scope > nav');
+    if (nav) {
+      nav.setAttribute('aria-label', group.title);
+      nav.innerHTML = navLinksHtml(group, id);
+    }
+    heading.querySelector(':scope > .sidebar-footer')?.remove();
+    const footer = sidebarFooterHtml(group);
+    if (footer) heading.insertAdjacentHTML('beforeend', footer);
+  }
+  body.classList.remove('cc-enter');
+  body.innerHTML = memberBodyHtml(id);
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    void body.offsetWidth;
+    body.classList.add('cc-enter');
+  }
+  return true;
 }
 const calendarDate = () =>
   new Date(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }) + 'T00:00:00');
@@ -165,14 +242,14 @@ function schedule(id) {
     : link(hosting ? 'create' : 'discover', hosting ? 'Create event' : 'Explore events', false, 'new-event');
   if (hosting)
     return `<div class="host-desk">
-    ${`<section class="panel"><h3>Paid Host verification</h3><div id="host-verification" role="status">Checking verification…</div></section>`}
-    <section class="panel"><h3>Drafts on this device</h3><div class="draft-index"></div></section>
-    ${'<section class="panel"><h3>Hosted events</h3><div id="hosted-list"></div></section>'}
+    ${`<section class="panel"><h3>Paid Host verification</h3><div id="host-verification" role="status"><div class="cc-skel-stack"><span class="cc-skel" style="width:68%;height:18px"></span><span class="cc-skel" style="width:142px;height:40px;border-radius:12px"></span></div></div></section>`}
+    <section class="panel"><h3>Drafts on this device</h3><div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div></section>
+    ${'<section class="panel"><h3>Hosted events</h3><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>'}
     </div>`;
   const period = date || month.getFullYear() + '-' + String(month.getMonth() + 1).padStart(2, '0');
   return `<div class="agenda"><section class="calendar">${monthView()}<small class="date-key"><b></b> Public event count</small></section>
   <div class="plans"><div class="between"><h2 id="dateTitle">${day ? new Date(month.getFullYear(), month.getMonth(), day || 1).toLocaleDateString('en-US', { month: 'long', day: day ? 'numeric' : undefined, year: 'numeric' }) : 'My tickets'}</h2>${btn('Today', 'today')}</div>
-  ${`<div id="my-tickets" role="status" data-date="${period}">Loading tickets…</div>`}
+  ${`<div id="my-tickets" role="status" data-date="${period}">${cachedTicketsHtml(period)}</div>`}
   ${calendarPicks(period)}</div></div>`;
 }
 function redrawCalendar() {

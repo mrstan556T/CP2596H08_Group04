@@ -1,9 +1,58 @@
 import { request } from './gateway.js';
-import { $, actions, forms, btn, form, esc, field, modal, panel, toggle, area, toast, empty } from './ui.js';
+import { getCachedProfile, peekProfile } from './home-sections.js';
+import { $, actions, forms, btn, form, esc, field, modal, panel, toggle, area, toast, empty, paint } from './ui.js';
 import { password, signedIn, localScope } from './auth.js';
 import { usd } from './rules.js';
 import { ledger } from './tickets.js';
-export const notices = () => panel('Inbox', '<div id="inbox" class="stack" role="status">Loading…</div>');
+
+let walletCache = null;
+let inboxCache = null;
+let prefsCache = null;
+
+document.addEventListener('sessionchange', () => {
+  walletCache = null;
+  inboxCache = null;
+  prefsCache = null;
+});
+document.addEventListener('ledgerchange', () => {
+  walletCache = null;
+});
+
+function renderBalancesMarkup(w) {
+  return (
+    [
+      ['Available', w.availableCents],
+      ['Held in escrow', w.escrowCents],
+      ['Pending payouts', w.pendingCents],
+    ]
+      .map(([k, v]) => `<div class="between">${k}<strong>${usd(v)}</strong></div>`)
+      .join('') +
+    `<p>Available includes ${usd(w.topUpCents)} in top-ups and ${usd(w.settledCents)} in settled earnings.</p>` +
+    '<div class="row">' +
+    (w.depositEligible ? btn('Top up', 'fund') : '') +
+    (w.settledCents > 0 && w.withdrawalEligible === true ? btn('Withdraw earnings', 'cashOut') : '') +
+    '</div>' +
+    esc(w.holdReason)
+  );
+}
+
+function renderInboxMarkup(rows) {
+  return (
+    rows
+      .filter((n) => n.type !== 'PAYMENT' || n.isBuyer === true)
+      .map(
+        (n) =>
+          `<article class="stack"><strong>${esc(n.title)}</strong><p>${esc(n.message)}</p>${n.eventId ? '<a href="#/events/' + encodeURIComponent(n.eventId) + '">Event details</a>' : ''}${n.invitationId && n.status === 'PENDING' ? btn('Accept invitation', 'invitation', n.invitationId) + btn('Decline', 'declineInvite', n.invitationId) : ''}</article>`,
+      )
+      .join('') || empty('No notifications yet', 'Your event updates and invitations will appear here.', 'bell')
+  );
+}
+
+export const notices = () =>
+  panel(
+    'Inbox',
+    `<div id="inbox" class="stack" role="status">${inboxCache ? renderInboxMarkup(inboxCache) : '<div class="cc-skel-card" aria-label="Loading notifications"></div>'}</div>`,
+  );
 const alerts = [
   ['Day before', 'day'],
   ['One hour before', 'hour'],
@@ -48,66 +97,72 @@ export const settings = () =>
 export const walletPage = () =>
   panel(
     'Simulated USD',
-    '<div class="stack" id="balances" role="status">Checking balances…</div><p>Spend top-ups first. Only settled, unspent earnings can be withdrawn. Pending payouts are not paid.</p>',
+    `<div class="stack" id="balances" role="status">${
+      walletCache
+        ? renderBalancesMarkup(walletCache)
+        : '<div class="cc-skel-stack"><span class="cc-skel" style="height:56px;border-radius:14px"></span><span class="cc-skel" style="height:56px;border-radius:14px"></span><span class="cc-skel" style="height:56px;border-radius:14px"></span><span class="cc-skel" style="width:60%;height:18px"></span><span class="cc-skel" style="width:110px;height:44px;border-radius:12px"></span></div>'
+    }</div><p>Spend top-ups first. Only settled, unspent earnings can be withdrawn. Pending payouts are not paid.</p>`,
   ) + ledger();
-async function loadBalances() {
+
+function wireBalanceButtons(box, w) {
+  box.querySelectorAll('button').forEach(
+    (b) =>
+      (b.onclick = () => {
+        const out = b.dataset.do === 'cashOut';
+        const d = modal(
+          out ? 'Withdraw settled earnings' : 'Top up simulated USD',
+          form(
+            'funds',
+            field(
+              'Amount (USD)',
+              'amount',
+              '',
+              'number',
+              `required min="0.01" step="0.01" ${out ? 'max="' + w.settledCents / 100 + '"' : ''}`,
+            ) + (out ? field('Simulated destination', 'destination') : ''),
+            out ? 'Send verification code' : 'Confirm top-up',
+          ),
+        );
+        $('form', d).dataset.mode = out ? 'withdraw' : 'deposit';
+      }),
+  );
+}
+
+async function loadBalances(force = false) {
   const box = $('#balances');
   if (!box) return;
-
+  const cached = !force && walletCache;
+  if (cached) {
+    if (!box.querySelector('.between')) box.innerHTML = renderBalancesMarkup(cached);
+    wireBalanceButtons(box, cached);
+  }
   try {
     const w = await request('wallet.summary', {});
     if (!box.isConnected) return;
-    box.innerHTML =
-      [
-        ['Available', w.availableCents],
-        ['Held in escrow', w.escrowCents],
-        ['Pending payouts', w.pendingCents],
-      ]
-        .map(([k, v]) => `<div class="between">${k}<strong>${usd(v)}</strong></div>`)
-        .join('') +
-      `<p>Available includes ${usd(w.topUpCents)} in top-ups and ${usd(w.settledCents)} in settled earnings.</p>` +
-      '<div class="row">' +
-      (w.depositEligible ? btn('Top up', 'fund') : '') +
-      (w.settledCents > 0 && w.withdrawalEligible === true ? btn('Withdraw earnings', 'cashOut') : '') +
-      '</div>' +
-      esc(w.holdReason);
-    box.querySelectorAll('button').forEach(
-      (b) =>
-        (b.onclick = () => {
-          const out = b.dataset.do === 'cashOut';
-          const d = modal(
-            out ? 'Withdraw settled earnings' : 'Top up simulated USD',
-            form(
-              'funds',
-              field(
-                'Amount (USD)',
-                'amount',
-                '',
-                'number',
-                `required min="0.01" step="0.01" ${out ? 'max="' + w.settledCents / 100 + '"' : ''}`,
-              ) + (out ? field('Simulated destination', 'destination') : ''),
-              out ? 'Send verification code' : 'Confirm top-up',
-            ),
-          );
-          $('form', d).dataset.mode = out ? 'withdraw' : 'deposit';
-        }),
-    );
+    const changed = !cached || JSON.stringify(w) !== JSON.stringify(cached);
+    walletCache = w;
+    if (changed) {
+      box.innerHTML = renderBalancesMarkup(w);
+      wireBalanceButtons(box, w);
+    }
   } catch {
-    box.innerHTML = 'Balances unavailable. ' + btn('Retry', 'balances');
+    if (!cached && box.isConnected) box.innerHTML = 'Balances unavailable. ' + btn('Retry', 'balances');
   }
 }
-actions.balances = loadBalances;
+actions.balances = () => loadBalances(true);
 function bind(name, handler) {
   forms[name] = async (f) => {
     const b = $('[type=submit]', f);
     if (b.disabled) return;
     b.disabled = true;
+    b.dataset.busy = 'true';
     try {
       await handler(f, Object.fromEntries(new FormData(f)));
     } catch {
       $('.feedback', f).textContent = 'Not confirmed. Check the latest status before trying again.';
     } finally {
       b.disabled = false;
+      delete b.dataset.busy;
     }
   };
 }
@@ -128,6 +183,8 @@ bind('secureCode', async (f, data) => {
   const r = await request(operation, { challengeId: id, otp: data.otp });
   if (!['UPDATED', 'PROCESSING', 'PENDING', 'PAID', 'CLOSED'].includes(r.status)) throw Error();
   if (r.status === 'CLOSED' || operation === 'profile.contactConfirm') return actions.signOut();
+  walletCache = null;
+  document.dispatchEvent(new Event('ledgerchange'));
   actions.render();
   toast(
     r.status === 'PAID'
@@ -150,6 +207,8 @@ bind('funds', async (f, data) => {
     return;
   }
   if (!['POSTED', 'PROCESSING', 'PENDING'].includes(r.status)) throw Error();
+  walletCache = null;
+  document.dispatchEvent(new Event('ledgerchange'));
   actions.render();
   toast(r.status === 'POSTED' ? 'Top-up posted.' : 'Pending reconciliation. Do not retry.');
 });
@@ -181,6 +240,7 @@ const alertKey = () => 'concordia.alerts' + localScope();
 bind('alerts', async (f) => {
   const data = Object.fromEntries(alerts.map(([, key]) => [key, f.elements[key].checked]));
   if ((await request('notifications.preferences.save', data))?.status !== 'SAVED') throw Error();
+  prefsCache = { ...data };
   toast('Preferences saved.');
 });
 export async function mountAccount(id) {
@@ -189,27 +249,32 @@ export async function mountAccount(id) {
   if (id === 'settings') {
     const f = $('[data-form=alerts]');
     if (!f) return;
+    if (prefsCache) {
+      for (const [, key] of alerts) f.elements[key].checked = !!prefsCache[key];
+    }
     try {
       const r = await request('notifications.preferences', {});
+      prefsCache = r;
+      if (!f.isConnected) return;
       for (const [, key] of alerts) f.elements[key].checked = !!r[key];
     } catch {
-      $('.feedback', f).textContent = 'Preferences unavailable.';
+      if (!prefsCache && f.isConnected) $('.feedback', f).textContent = 'Preferences unavailable.';
     }
   }
   const out = $('#inbox');
   if (!out) return;
+  const cached = inboxCache;
   try {
     const rows = await request('notifications.list', {});
-    out.innerHTML =
-      rows
-        .filter((n) => n.type !== 'PAYMENT' || n.isBuyer === true)
-        .map(
-          (n, i) =>
-            `<article class="stack"><strong>${esc(n.title)}</strong><p>${esc(n.message)}</p>${n.eventId ? '<a href="#/events/' + encodeURIComponent(n.eventId) + '">Event details</a>' : ''}${n.invitationId && n.status === 'PENDING' ? btn('Accept invitation', 'invitation', n.invitationId) + btn('Decline', 'declineInvite', n.invitationId) : ''}</article>`,
-        )
-        .join('') || empty('No notifications yet', 'Your event updates will appear here.');
+    if (!out.isConnected) return;
+    const changed = !cached || JSON.stringify(rows) !== JSON.stringify(cached);
+    inboxCache = rows;
+    if (changed) {
+      out.innerHTML = renderInboxMarkup(rows);
+      paint();
+    }
   } catch {
-    out.textContent = 'Inbox unavailable.';
+    if (!cached && out.isConnected) out.textContent = 'Inbox unavailable.';
   }
 }
 actions.invitation = actions.declineInvite = async (id, b) => {
@@ -220,6 +285,7 @@ actions.invitation = actions.declineInvite = async (id, b) => {
       accept: b.dataset.do === 'invitation',
     });
     if (!['ACCEPTED', 'DECLINED'].includes(r.status)) throw Error();
+    inboxCache = null;
     b.closest('article').textContent = r.status + ' · No seats reserved.';
   } catch {
     toast('Invitation not confirmed. Check its status.');
@@ -227,23 +293,36 @@ actions.invitation = actions.declineInvite = async (id, b) => {
   }
 };
 
-async function loadHostStatus() {
+function renderHostStatus(el, p) {
+  if (!el?.isConnected || !p) return;
+  const state = p.paidHostVerified ? 'VERIFIED' : p.paidHostStatus || 'NOT_SUBMITTED';
+  const tone = state === 'VERIFIED' ? 'ok' : state === 'PENDING' ? 'info' : ['REJECTED', 'REVOKED'].includes(state) ? 'warn' : 'neutral';
+  const detail =
+    p.paidHostReason ||
+    (p.paidHostVerified
+      ? 'You may submit paid events for review.'
+      : 'Verification is required before publishing paid events.');
+  el.innerHTML =
+    `<div class="host-status-row"><span class="status-pill" data-tone="${tone}">${esc(state.replaceAll('_', ' '))}</span><p>${esc(detail)}</p></div>` +
+    (['NOT_SUBMITTED', 'REJECTED', 'REVOKED'].includes(state)
+      ? btn(state === 'NOT_SUBMITTED' ? 'Submit evidence' : 'Resubmit evidence', 'hostProof')
+      : '');
+}
+
+async function loadHostStatus(force = false) {
   const el = $('#host-verification');
   if (!el) return;
+  const cached = !force && peekProfile();
+  if (cached) renderHostStatus(el, cached);
   try {
-    const p = await request('profile.get', {});
+    const p = await getCachedProfile(force);
     if (!el.isConnected) return;
-    const state = p.paidHostVerified ? 'VERIFIED' : p.paidHostStatus || 'NOT_SUBMITTED';
-    el.innerHTML =
-      `<p>${esc(state.replaceAll('_', ' '))} · ${esc(p.paidHostReason || (p.paidHostVerified ? 'You may submit paid events for review.' : 'Verification is required for paid events.'))}</p>` +
-      (['NOT_SUBMITTED', 'REJECTED', 'REVOKED'].includes(state)
-        ? btn(state === 'NOT_SUBMITTED' ? 'Submit evidence' : 'Resubmit evidence', 'hostProof')
-        : '');
+    if (!cached || JSON.stringify(p) !== JSON.stringify(cached)) renderHostStatus(el, p);
   } catch {
-    el.innerHTML = 'Verification unavailable. ' + btn('Retry', 'hostStatus');
+    if (!cached && el.isConnected) el.innerHTML = 'Verification unavailable. ' + btn('Retry', 'hostStatus');
   }
 }
-actions.hostStatus = loadHostStatus;
+actions.hostStatus = () => loadHostStatus(true);
 actions.hostProof = () =>
   modal(
     'Paid Host verification',
@@ -258,5 +337,6 @@ bind('hostProof', async (f, data) => {
   const r = await request('hosting.verifyPaid', data);
   if (r.status !== 'PENDING') throw Error();
   f.closest('dialog').close();
-  loadHostStatus();
+  document.dispatchEvent(new Event('profilechange'));
+  loadHostStatus(true);
 });

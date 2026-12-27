@@ -1,6 +1,6 @@
 import { signedIn, roleHome } from './auth.js';
 import { eventCommands } from './discover.js';
-import { esc, actions, $, $$, icon, btn, modal, paint, close, topDialog } from './ui.js';
+import { esc, actions, $, $$, icon, btn, modal, paint, close, topModal } from './ui.js';
 import { pages } from './community.js';
 import { routes } from './workspace.js';
 
@@ -82,7 +82,7 @@ export function mountShortcut() {
   if (/Mac|iPhone|iPad/.test(navigator.platform)) $('.command-open kbd').textContent = '⌘ K';
 }
 actions.commands = () => {
-  if (topDialog()) return;
+  if (topModal()) return;
   const options = getCommands();
   const placeholder = Object.hasOwn(routes, document.body.dataset.zone)
     ? 'Search workspace'
@@ -148,7 +148,7 @@ actions.execute = (i) => {
 document.addEventListener('keydown', (e) => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
-    if (topDialog()?.matches('.launcher')) close();
+    if (topModal()?.matches('.launcher')) close();
     else actions.commands();
   }
 });

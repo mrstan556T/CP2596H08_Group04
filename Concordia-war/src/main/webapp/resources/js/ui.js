@@ -44,11 +44,14 @@ export function modal(title, html, cls = '') {
   el.className = cls;
   el.setAttribute('aria-label', title);
   el.innerHTML = `<div class="modalbar"><h2>${title}</h2>${ib('x', 'Close', 'close')}</div><div class="body stack">${html}</div>`;
+  const isChat = /\btalk-panel\b/.test(cls);
+  const keepUntilClose = isChat || /\bauth\b/.test(cls);
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   el.addEventListener('close', () => {
     if (el.contains($('#toast'))) document.body.append($('#toast'));
     el.remove();
+    if (isChat && opener?.isConnected) opener.focus({ preventScroll: true });
   });
-  const keepUntilClose = /\b(auth|talk-panel)\b/.test(cls);
   if (keepUntilClose) {
     el.addEventListener('cancel', (e) => e.preventDefault());
   } else {
@@ -65,21 +68,25 @@ export function modal(title, html, cls = '') {
   }
   document.body.append(el);
   assignIds(el);
-  el.showModal();
+  if (isChat) el.show();
+  else el.showModal();
   paint();
   return el;
 }
+export const topModal = () => $$('dialog[open]:not(.talk-panel)').at(-1);
 export const topDialog = () => $$('dialog[open]').at(-1);
-export const close = () => topDialog()?.close();
+export const close = (_, b) => (b?.closest?.('dialog[open]') || topModal() || topDialog())?.close();
 actions.close = close;
 let timer;
 export function toast(message) {
   const t = $('#toast');
-  (topDialog() || document.body).append(t);
+  (topModal() || document.body).append(t);
   t.textContent = message;
+  t.title = 'Click to dismiss';
+  t.onclick = () => t.classList.remove('show');
   t.classList.add('show');
   clearTimeout(timer);
-  timer = setTimeout(() => t.classList.remove('show'), 3000);
+  timer = setTimeout(() => t.classList.remove('show'), 2800);
 }
 export function wire() {
   document.addEventListener('click', (e) => {

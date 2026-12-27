@@ -59,10 +59,7 @@ public final class Media {
     }
 
     private static HttpClient client() throws Exception {
-        return HttpClient.newBuilder()
-                .sslContext(Tls.context())
-                .connectTimeout(Duration.ofSeconds(8))
-                .build();
+        return Tls.httpClient();
     }
 
     public static byte[] publicImage(String name) throws Exception {
@@ -121,8 +118,8 @@ public final class Media {
                         .header("If-None-Match", "*")
                         .PUT(HttpRequest.BodyPublishers.ofByteArray(data))
                         .build();
-        try (var client = client()) {
-            var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+        try {
+            var response = client().send(request, HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() != 201) {
                 // Never log the request URI, SAS or response body.
                 String code =

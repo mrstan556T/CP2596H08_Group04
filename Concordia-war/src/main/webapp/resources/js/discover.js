@@ -270,11 +270,11 @@ export function calendarPicks(period) {
 export function savedEvents() {
   loadEntries();
   const saved = entries.filter((e) => bookmarked(e.id));
-  return `<div id="bookmarks"><div class="between"><p>Saved on this device. Book tickets separately.</p>${saved.length ? btn(icon('calendar-plus') + ' Export calendar', 'exportSaved') : ''}</div>
+  return `<div id="bookmarks"><div class="between"><p>Bookmark events to keep track of them here. Book tickets separately.</p>${saved.length ? btn(icon('calendar-plus') + ' Export calendar', 'exportSaved') : ''}</div>
   ${
     saved.length
       ? `<div class="event-grid">${saved.map((e) => '<div>' + eventTile(e) + btn('Private note', 'note', e.id) + '</div>').join('')}</div>`
-      : `<div class="saved-empty">${icon('bookmark', 36)}<h2>Save plans for later</h2><p>Use the bookmark on any event to keep it here.</p><a class="new-event" href="#/member/discover">Explore events</a></div>`
+      : `<div class="saved-empty">${icon('bookmark', 32)}<h2>Save plans for later</h2><p>Use the bookmark on any event to keep it here.</p><a class="new-event" href="#/member/discover">Explore events</a></div>`
   }</div>`;
 }
 document.addEventListener('savedchange', () => {
@@ -464,7 +464,7 @@ function results() {
   if (catalogError) {
     grid.innerHTML =
       '<div class="no-upcoming" role="alert"><h3>Unable to load events</h3>' +
-      btn('Try again', 'retryCatalog') +
+      btn('Retry', 'retryCatalog') +
       '</div>';
     return;
   }
@@ -528,7 +528,9 @@ actions.pickSubject = (i) => {
   filters.subject = filters.subject === i ? '' : i;
   pageSize = 6;
   results();
-  actions.scroll('events');
+  const eventsEl = $('#events');
+  if (eventsEl && eventsEl.getBoundingClientRect().top > window.innerHeight * 0.82)
+    actions.scroll('events');
 };
 actions.moreEvents = () => {
   const previous = pageSize;
@@ -557,14 +559,14 @@ actions.eventInfo = (id) => {
 export function details(key) {
   const e = eventById(key);
   if (!e)
-    return `<section class="sheet"><h1>Event unavailable</h1><a href="#/member/discover">Back to Discover</a></section>`;
+    return `<section class="sheet"><a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a><h1>Event unavailable</h1></section>`;
   const closed = {
     POSTPONED: 'Postponed · Registration paused',
     CANCELED: 'Cancelled',
     CANCELLED: 'Cancelled',
     SOLD_OUT: 'Sold out',
   }[e.status];
-  return `<section class="sheet event-detail"><a href="#/member/discover">← Discover</a>
+  return `<section class="sheet event-detail"><a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a>
  <div class="event-layout"><div>${imageFor(e)}<div class="row detail-actions">${bookmark(e)}${btn('Add to calendar', 'calendarFile', e.index)}${e.sourceUrl ? btn('Share source', 'shareSource', e.index) : ''}</div></div>
  <div class="stack">${categoryLabel(e)}<h1>${esc(e.title)}</h1><strong>${formatEvent(e)} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</strong>
  <p id="venue-display">${esc(venue(e))}</p><strong>${esc(ticket(e))} · ${closed || (e.remainingSeats != null ? esc(e.remainingSeats) + ' spots left' : 'Availability not listed')}</strong>
@@ -645,6 +647,11 @@ export function mountDetails(key) {
 
 actions.retryCatalog = async (_, button) => {
   button.disabled = true;
-  await retryCatalog();
+  button.dataset.busy = 'true';
+  try {
+    await retryCatalog();
+  } finally {
+    delete button.dataset.busy;
+  }
   if (button.isConnected) actions.render();
 };

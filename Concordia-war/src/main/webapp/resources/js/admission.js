@@ -1,7 +1,8 @@
 import { changeRefund } from './rules.js';
 import { request, resolveCheckoutPath } from './gateway.js';
 import { reviewForm } from './tickets.js';
-import { $, actions, esc, btn, modal, empty, paint, toast } from './ui.js';
+import { isStaff, roleLabel } from './auth.js';
+import { $, actions, esc, btn, icon, modal, empty, paint, toast } from './ui.js';
 import { qr } from './qr.js';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
@@ -30,6 +31,8 @@ const labels = {
 };
 export function registration(event) {
   if (event.sourceUrl) return '';
+  if (isStaff())
+    return `<div class="staff-readonly-note" role="note">${icon('eye', 16)}<span><strong>${esc(roleLabel())} · Read-only preview</strong> — Event registration is available to member accounts only.</span></div>`;
   if (event.isOrganizer) return '<a href="#/member/events">Manage your event</a>';
   if (['WAITLISTED', 'PENDING_APPROVAL', 'DECLINED'].includes(event.requestStatus))
     return '<p>' + event.requestStatus.replaceAll('_', ' ') + '</p>';
@@ -151,26 +154,60 @@ async function getQuote(eventId, trigger, offerId, voucherId, previous) {
   }
 }
 let current;
-export async function loadTickets() {
+const ticketCache = new Map();
+document.addEventListener('sessionchange', () => ticketCache.clear());
+document.addEventListener('ticketperiod', () => ticketCache.clear());
+
+const localIsoDate = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);
+
+function cachedRowsFor(period) {
+  if (ticketCache.has(period)) return ticketCache.get(period);
+  if (period?.length === 10 && ticketCache.has(period.slice(0, 7))) {
+    const monthRows = ticketCache.get(period.slice(0, 7));
+    return monthRows.filter((r) => r.startDate && localIsoDate(r.startDate) === period);
+  }
+  return null;
+}
+
+function ticketsMarkup(rows) {
+  return rows.length
+    ? rows
+        .map(
+          (r, i) =>
+            `<button type="button" class="ticket-link" data-ticket="${i}"><strong>${esc(r.title)}</strong>
+      <span>${date(r.startDate)}</span><span>${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span></button>`,
+        )
+        .join('')
+    : empty('No tickets for this period', 'Select another date or explore upcoming events.', 'ticket') +
+      '<a class="new-event" href="#/member/discover">Explore events</a>';
+}
+
+export function cachedTicketsHtml(period) {
+  const rows = cachedRowsFor(period);
+  return rows ? ticketsMarkup(rows) : '<div class="cc-skel-card" aria-label="Loading tickets"></div>';
+}
+
+export async function loadTickets(force = false) {
   current?.abort();
   const root = $('#my-tickets');
   if (!root) return;
   const controller = (current = new AbortController());
   const period = root.dataset.date;
+  if (force) ticketCache.delete(period);
   try {
-    const rows = await request('tickets.list', { period, timeZone: 'Asia/Ho_Chi_Minh' }, controller.signal);
+    let rows = force ? null : cachedRowsFor(period);
+    if (!rows) {
+      rows = await request('tickets.list', { period, timeZone: 'Asia/Ho_Chi_Minh' }, controller.signal);
+      if (!root.isConnected || controller.signal.aborted) return;
+      if (!Array.isArray(rows)) throw new Error();
+      ticketCache.set(period, rows);
+      root.innerHTML = ticketsMarkup(rows);
+      paint();
+    } else if (!root.querySelector('.ticket-link, .empty')) {
+      root.innerHTML = ticketsMarkup(rows);
+      paint();
+    }
     if (!root.isConnected || controller.signal.aborted) return;
-    if (!Array.isArray(rows)) throw new Error();
-    root.innerHTML = rows.length
-      ? rows
-          .map(
-            (r, i) =>
-              `<button type="button" class="ticket-link" data-ticket="${i}"><strong>${esc(r.title)}</strong>
-      <span>${date(r.startDate)}</span><span>${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span></button>`,
-          )
-          .join('')
-      : empty('No tickets for this period', 'Select another date or explore upcoming events.', 'ticket') +
-        '<a class="new-event" href="#/member/discover">Explore events</a>';
     root.onclick = (e) => {
       const button = e.target.closest('[data-ticket]');
       if (!button) return;
@@ -190,11 +227,16 @@ export async function loadTickets() {
         /^[a-zA-Z0-9_-]{1,17}$/.test(r.code)
           ? qr(r.code)
           : '';
+      const ticketTone = ['VALID', 'CONFIRMED', 'CHECKED_IN', 'ADMITTED', 'ACCEPTED'].includes(r.status)
+        ? 'ok'
+        : ['CANCELED', 'VOID', 'DECLINED', 'NO_SHOW'].includes(r.status)
+          ? 'warn'
+          : 'info';
       const detail = modal(
         buyer ? 'Order details' : 'Ticket details',
-        `<h2>${esc(r.title)}</h2><strong>${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</strong>
+        `<h2>${esc(r.title)}</h2><span class="status-pill" data-tone="${ticketTone}">${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span>
         <p>${date(r.startDate)} (GMT+7)</p>${admitted ? '<p>' + esc(r.venue) + '</p>' : ''}
-        ${code ? '<div class="ticket-qr">' + code + '</div>' : ''}${admitted && ['VALID', 'CONFIRMED'].includes(r.status) && r.code ? '<p>Ticket code · ' + esc(r.code) + '</p>' : ''}
+        ${code ? '<div class="ticket-qr">' + code + '</div>' : ''}${admitted && ['VALID', 'CONFIRMED'].includes(r.status) && r.code ? '<p class="ticket-code">Ticket code · <code>' + esc(r.code) + '</code></p>' : ''}
         ${r.status === 'OFFERED' && r.offerId && r.eventId && Date.parse(r.expiresAt) > Date.now() ? `<p>Claim by ${date(r.expiresAt)} (GMT+7)</p>${btn('Review offer', 'claimOffer', '', 'primary')}` : ''}
         ${r.status === 'OFFERED' && Date.parse(r.expiresAt) <= Date.now() ? '<p>This offer has expired.</p>' : ''}
         ${buyer && r.id && r.canCancel === true && ['WAITLISTED', 'PENDING_APPROVAL', 'CONFIRMED', 'VALID'].includes(r.status) ? btn(cancelLabel(r.status), 'cancelTicket') : ''}
@@ -250,7 +292,7 @@ export async function loadTickets() {
     root.innerHTML = '<p>Could not load tickets.</p>' + btn('Retry', 'reloadTickets');
   }
 }
-actions.reloadTickets = loadTickets;
+actions.reloadTickets = () => loadTickets(true);
 
 const cancelLabel = (status) =>
   status === 'WAITLISTED'
@@ -262,7 +304,7 @@ function confirmCancel(row, parent) {
   const label = cancelLabel(row.status);
   const d = modal(
     label + '?',
-    `<strong>${esc(row.title)}</strong><p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p>${btn(label, 'confirmCancel', '', 'primary')}${btn('Go back', 'close')}<p class="feedback" role="alert"></p>`,
+    `<strong>${esc(row.title)}</strong><p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p><div class="modal-actions">${btn(label, 'confirmCancel', '', 'primary')}${btn('Go back', 'close')}</div><p class="feedback" role="alert"></p>`,
   );
   const button = $('[data-do=confirmCancel]', d);
   button.onclick = async () => {
@@ -271,9 +313,10 @@ function confirmCancel(row, parent) {
     try {
       const result = await request('tickets.cancel', { ticketId: row.id, version: row.version });
       if (result?.id !== row.id || result.status !== 'CANCELED') throw new Error();
+      ticketCache.clear();
       d.close();
       parent.close();
-      loadTickets();
+      loadTickets(true);
       toast('Registration canceled.');
     } catch {
       $('.feedback', d).textContent = 'Cancellation not confirmed. Refresh your tickets before retrying.';

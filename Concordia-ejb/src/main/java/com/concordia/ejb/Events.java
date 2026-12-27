@@ -11,6 +11,7 @@ import java.util.*;
 
 /** Public event projections and authorized publication transitions. */
 final class Events {
+    private static volatile Boolean mediaAssetsTablePresent;
     static final String FIELDS =
             """
 SELECT CONVERT(varchar,e.EventID) id, CONVERT(varchar,e.CategoryID) categoryId,
@@ -573,7 +574,14 @@ AND (e.HostID=? OR EXISTS(SELECT 1 FROM EventStaff g WHERE g.EventID=t.EventID A
         var close = e.s("saleEnd").isEmpty() ? start : utc(e.s("saleEnd"));
         var doors = e.s("checkinStart").isEmpty() ? start.minusHours(1) : utc(e.s("checkinStart"));
         var last = e.s("checkinEnd").isEmpty() ? end : utc(e.s("checkinEnd"));
-        check(start.isAfter(now()) && end.isAfter(start) && close.isAfter(now()));
+        check(
+                start.isAfter(now())
+                        && end.isAfter(start)
+                        && close.isAfter(now())
+                        && !open.isAfter(close)
+                        && !close.isAfter(end)
+                        && !doors.isAfter(last)
+                        && !last.isAfter(end));
         var policy =
                 d.one(
                         "SELECT TOP 1 VersionID id,TermsJson terms FROM PolicyVersions WHERE"
@@ -599,7 +607,7 @@ AND (e.HostID=? OR EXISTS(SELECT 1 FROM EventStaff g WHERE g.EventID=t.EventID A
                                 e.input.getBoolean("hideVenue"),
                                 start,
                                 end,
-                                e.id("maxCapacity"),
+                                e.range("maxCapacity", 1, 100000),
                                 paid ? "PAID" : "FREE",
                                 price,
                                 new BigDecimal(fee.isEmpty() ? "10" : fee),
@@ -722,10 +730,12 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
                                     id,
                                     d.uid)
                             == 1);
-            if (!d.one(
-                            "SELECT 1 present WHERE OBJECT_ID(N'dbo.EventMediaAssets', N'U') IS NOT"
-                                + " NULL")
-                    .isEmpty()) {
+            if (Boolean.TRUE.equals(mediaAssetsTablePresent)
+                    || !d.one(
+                                    "SELECT 1 present WHERE OBJECT_ID(N'dbo.EventMediaAssets',"
+                                            + " N'U') IS NOT NULL")
+                            .isEmpty()) {
+                mediaAssetsTablePresent = Boolean.TRUE;
                 d.update(
                         "INSERT dbo.EventMediaAssets(EventID,UploadedBy,UsageType,FileUrl)"
                                 + " VALUES(?,?,'BANNER',?)",

@@ -60,7 +60,7 @@ WHERE t.EventID=? AND b.Status='CONFIRMED' AND (t.AdmissionStatus IN ('VALID','A
         var end = utc(d.s("endDate"));
         var open = utc(d.s("checkinStart"));
         var close = utc(d.s("checkinEnd"));
-        int capacity = d.id("maxCapacity");
+        int capacity = d.range("maxCapacity", 1, 100000);
         check(
                 start.isAfter(now())
                         && end.isAfter(start)
