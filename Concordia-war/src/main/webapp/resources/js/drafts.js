@@ -29,8 +29,8 @@ export function setDraftId(id) {
 }
 export const draftTools = () => `<div class="draft-tools">
   ${btn(icon('folder-open') + ' Drafts', 'openDrafts')}
-</div>
-  <small class="draft-status" role="status">Drafts are saved only in this browser.</small>`;
+  <small class="draft-status" role="status">Drafts are saved only in this browser.</small>
+</div>`;
 
 actions.saveDraft = async (_, button) => {
   const form = $('[data-form=event]');

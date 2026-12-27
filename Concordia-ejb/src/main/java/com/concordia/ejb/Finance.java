@@ -336,13 +336,17 @@ FROM Events e JOIN Tickets t ON e.EventID=t.EventID
                 automatic ? null : d.uid,
                 tx,
                 id);
-        d.update(
-                "UPDATE Users SET WalletPendingPayout-=?, WalletAvailable+=?, Withdrawable+=?"
-                        + " WHERE UserID=?",
-                amount,
-                accept ? ZERO : amount,
-                accept ? ZERO : amount,
-                uid);
+        check(
+                d.update(
+                                "UPDATE Users SET WalletPendingPayout-=?, WalletAvailable+=?,"
+                                        + " Withdrawable+=? WHERE UserID=? AND"
+                                        + " WalletPendingPayout>=?",
+                                amount,
+                                accept ? ZERO : amount,
+                                accept ? ZERO : amount,
+                                uid,
+                                amount)
+                        == 1);
         ledger(
                 d,
                 tx,

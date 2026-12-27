@@ -12,6 +12,11 @@ document.addEventListener('sessionchange', () => {
   panel?.close();
 });
 const mark = '<img src="resources/assets/cc-glass.webp" alt="">';
+function formatReply(text) {
+  return esc(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/^\s*[\*\-]\s+/gm, '• ');
+}
 actions.chat = () => {
   if (!signedIn() || panel?.open) return;
   const role = signedIn() ? roleHome().split('/')[0] : document.body.dataset.zone;
@@ -64,7 +69,7 @@ actions.chat = () => {
  ${
    m.pending
      ? '<span role="status" class="talk-typing">Thinking…</span>'
-     : `<div class="feedback">${esc(m.text)}</div>
+     : `<div class="feedback">${formatReply(m.text)}</div>
  ${m.failed ? '<button type="button" data-retry>Retry AI</button>' : ''}`
  }</div></div>`,
           )

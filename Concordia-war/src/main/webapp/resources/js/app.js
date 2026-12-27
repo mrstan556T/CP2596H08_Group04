@@ -9,23 +9,23 @@ import { mountRecords } from './records.js';
 import { hydrateForms } from './workflows.js';
 import { mountOperations } from './operations.js';
 import './interaction.js';
-import { wire, actions, btn, ib, $, $$, assignIds, empty } from './ui.js';
+import { wire, actions, btn, ib, esc, $, $$, assignIds, empty } from './ui.js';
 import { mountShortcut } from './commands.js';
 import { rememberDraft } from './host.js';
 import { apply } from './appearance.js';
+import { initMotion, animateView } from './motion.js';
 
 import { details, mountDetails } from './discover.js';
 import { home as front, mountHome } from './landing.js';
-import { workspace, routes } from './workspace.js';
-import { memberPage, memberBar, mountMember, pages as memberPages } from './community.js';
+import { workspace, patchWorkspace, routes } from './workspace.js';
+import { memberPage, memberBar, syncMemberBar, patchMemberPage, mountMember, pages as memberPages } from './community.js';
 import './ai-assistant.js';
-import { accountControl, signedIn, roleHome } from './auth.js';
+import { accountControl, signedIn, roleHome, isStaff } from './auth.js';
 
 let lastPage,
+  lastBarKey = null,
   discoverY = 0;
 history.scrollRestoration = 'manual';
-let sound = false,
-  audio;
 function requiresMember(path) {
   const [section, page] = path.split('/');
   return section === 'member' && page !== 'discover' && Object.hasOwn(memberPages, page);
@@ -54,7 +54,7 @@ document.addEventListener(
 );
 function render(event) {
   if (event?.type !== 'sessionchange') rememberDraft();
-  $$('dialog[open]').forEach((d) => d.close());
+  $$('dialog[open]:not(.talk-panel)').forEach((d) => d.close());
   let [section, page] = location.hash.slice(1).replace(/^\//, '').split('/');
   if (lastPage === 'discover') discoverY = scrollY;
   const purchase = ['checkout', 'receipt'].includes(section);
@@ -129,39 +129,59 @@ function render(event) {
   document.title =
     (home ? 'Events in Can Tho' : detail ? 'Event details' : valid ? pages[id][0] : 'Page not found') +
     ' · Concordia';
-  $('#bar').innerHTML =
-    member || home || detail
-      ? memberBar(home ? 'home' : id, !signedIn(), sound)
-      : ib('menu', 'Open navigation', 'menu', '', 'mobile') +
-        `<span class="staff-name">${section === 'admin' ? 'Management' : 'Moderator'} workspace</span>
-        <div class="tools">${ib('audio-lines', 'Sound', 'sound', '', sound ? 'active' : 'plain')}${accountControl()}</div>`;
+  const barKind = member || home || detail ? 'community' : 'staff:' + section;
+  const barKey = barKind + '|' + (signedIn() ? roleHome().split('/')[0] : 'guest');
+  if (barKey !== lastBarKey || !$('#bar').children.length) {
+    $('#bar').innerHTML =
+      member || home || detail
+        ? memberBar(home ? 'home' : id, !signedIn())
+        : ib('menu', 'Open navigation', 'menu', '', 'mobile') +
+          `<div class="staff-bar-title"><span class="staff-name">${section === 'admin' ? 'Platform Management' : 'Moderator'}</span><span class="staff-crumb"></span></div>
+          <div class="tools">${accountControl('staff-signout')}</div>`;
+    mountShortcut();
+    if (signedIn()) {
+      const tools = $('#bar .tools');
+      tools?.insertAdjacentHTML(
+        'afterbegin',
+        ib('message-circle', 'Chat with Concordia', 'chat', '', 'guide-entry'),
+      );
+    }
+    lastBarKey = barKey;
+  }
+  const crumb = $('#bar .staff-crumb');
+  if (crumb) crumb.textContent = valid ? pages[id][0] : '';
   document.body.dataset.session = signedIn() ? roleHome().split('/')[0] : 'guest';
   document.body.dataset.zone = home ? 'public' : member ? 'member' : section;
   document.body.dataset.page = home ? 'home' : id;
   if ($('#orb')) $('#orb').hidden = !signedIn();
   toggleMenu(false);
-  mountShortcut();
-  if (!home && signedIn()) {
-    const tools = $('#bar .tools');
-    tools?.insertAdjacentHTML(
-      'afterbegin',
-      ib('message-circle', 'Chat with Concordia', 'chat', '', 'guide-entry'),
-    );
+  syncMemberBar(home ? 'home' : id, !home && signedIn());
+
+  const canPatchMember = member && valid && id !== 'discover' && signedIn();
+  const canPatchStaff = !member && !home && !detail && valid && !denyStaff && Object.hasOwn(routes, section);
+  const patched =
+    (canPatchMember && patchMemberPage(id)) || (canPatchStaff && patchWorkspace(section, id));
+  if (!patched) {
+    $('#main').innerHTML = home
+      ? front()
+      : purchase
+        ? checkoutPage(key, section === 'receipt')
+        : detail
+          ? details(key)
+          : valid
+            ? member
+              ? memberPage(id)
+              : denyStaff
+                ? `<div class="sheet"><h1>Staff sign-in required</h1>${btn('Sign in', 'auth', 'login', 'primary')}</div>`
+                : workspace(section, id)
+            : empty('Page not found', 'Select Concordia to return home.');
   }
-  $('#main').innerHTML = home
-    ? front()
-    : purchase
-      ? checkoutPage(key, section === 'receipt')
-      : detail
-        ? details(key)
-        : valid
-          ? member
-            ? memberPage(id)
-            : denyStaff
-              ? `<div class="sheet"><h1>Staff sign-in required</h1>${btn('Sign in', 'auth', 'login', 'primary')}</div>`
-              : workspace(section, id)
-          : empty('Page not found', 'Select Concordia to return home.');
-  actions.creator = () => (signedIn() ? actions.navigate('member/create') : actions.auth('login', '@create'));
+  actions.creator = () =>
+    isStaff()
+      ? actions.navigate(roleHome())
+      : signedIn()
+        ? actions.navigate('member/create')
+        : actions.auth('login', '@create');
   if (member && valid) {
     mountMember(id);
   }
@@ -179,10 +199,12 @@ function render(event) {
   else if (entry && !signedIn()) actions.auth(entry);
 
   apply();
-  assignIds();
+  assignIds(patched ? $('.member-body, .workspace .content') || $('#main') : document);
   document.dispatchEvent(new Event('pagerendered'));
   lastPage = document.body.dataset.page;
-  window.scrollTo({ top: lastPage === 'discover' ? discoverY : 0, behavior: 'instant' });
+  const targetY = lastPage === 'discover' ? discoverY : 0;
+  if (window.scrollY !== targetY) window.scrollTo({ top: targetY, behavior: 'instant' });
+  animateView($('#main'));
   const tab = $('.page-heading nav [aria-current],aside .current');
   if (tab) {
     const nav = tab.parentElement;
@@ -201,6 +223,7 @@ actions.home = () => {
 
 let firstSession = true;
 document.addEventListener('sessionchange', async (e) => {
+  lastBarKey = null;
   if (!firstSession) {
     replaceFavorites([]);
     await refreshCatalog();
@@ -230,12 +253,8 @@ document.addEventListener('pointerdown', (e) => {
     toggleMenu(false);
 });
 
-actions.sound = (_, b) => {
-  sound = !sound;
-  b.classList.toggle('active', sound);
-  b.setAttribute('aria-pressed', String(sound));
-};
 wire();
+initMotion();
 $('.skip').addEventListener('click', (e) => {
   e.preventDefault();
   $('#main').focus();
@@ -247,18 +266,6 @@ document.addEventListener('click', (e) => {
     (!e.target.closest('aside') || e.target.closest('aside nav a'))
   )
     toggleMenu(false);
-});
-document.addEventListener('click', (e) => {
-  if (!sound || !e.target.closest('button') || !window.AudioContext) return;
-  audio ??= new AudioContext();
-  const tone = audio.createOscillator(),
-    gain = audio.createGain();
-  tone.frequency.value = 660;
-  gain.gain.setValueAtTime(0.045, audio.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.2);
-  tone.connect(gain).connect(audio.destination);
-  tone.start();
-  tone.stop(audio.currentTime + 0.21);
 });
 $('#orb').title = 'Chat with Concordia';
 $('#orb').dataset.art = 'chat';

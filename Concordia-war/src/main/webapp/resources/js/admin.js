@@ -276,6 +276,7 @@ forms.reserveQuote = async (f) => {
   if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return;
   const reason = f.elements.reason.value.trim();
   button.disabled = true;
+  button.dataset.busy = 'true';
   try {
     const q = await request('reserve.quote', { amountCents, reason });
     if (!f.closest('dialog[open]')) return;
@@ -300,6 +301,7 @@ forms.reserveQuote = async (f) => {
     confirm.onclick = async () => {
       if (confirm.disabled) return;
       confirm.disabled = true;
+      confirm.dataset.busy = 'true';
       const message = $('.feedback', f);
       try {
         const result = await request('reserve.fund', { quoteId: q.quoteId, requestKey: key });
@@ -307,14 +309,18 @@ forms.reserveQuote = async (f) => {
         message.textContent =
           'Reserve funded. Audit reference ' + result.auditId + '. Review pending claims separately.';
         confirm.remove();
+        document.dispatchEvent(new Event('recordschange'));
         if (f.isConnected) mountRecords();
       } catch {
         message.textContent = 'Transfer not confirmed. Check the audit log before starting another transfer.';
+      } finally {
+        delete confirm.dataset.busy;
       }
     };
   } catch {
     out.textContent = 'Unable to verify available funds. Nothing was transferred.';
   } finally {
     button.disabled = false;
+    delete button.dataset.busy;
   }
 };

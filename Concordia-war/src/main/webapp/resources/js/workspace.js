@@ -28,7 +28,7 @@ const labels = {
   moderator: 'Moderator',
   admin: 'Management',
 };
-import { actions, btn, ib } from './ui.js';
+import { actions, btn, ib, $, $$ } from './ui.js';
 
 const sections = {
   moderator: [
@@ -75,7 +75,7 @@ export function workspace(section, page) {
           .join('')}</section>`,
     )
     .join('');
-  return `<div class="workspace">
+  return `<div class="workspace" data-section="${section}">
     <aside id="staff-nav">
       <div class="rail-brand"><a href="#/" aria-label="Concordia home"><span class="mark"></span><strong>Concordia</strong></a>${ib('panel-left-close', 'Toggle sidebar', 'rail')}${ib('x', 'Close navigation', 'menu', '', 'mobile')}</div>
       <div class="identity">${icon(section === 'admin' ? 'shield-check' : 'scan-eye', 22)}<span>${labels[section]}</span></div>
@@ -83,6 +83,30 @@ export function workspace(section, page) {
       <a class="exit-rail" href="#/" aria-label="Explore events" title="Explore events">${icon('arrow-up-right', 19)}<span>Explore events</span></a>
     </aside>
     <section class="content stack">${pageHeader(title, descriptions[page])}${render()}</section></div>`;
+}
+export function patchWorkspace(section, page) {
+  const shell = $(`#main > .workspace[data-section="${section}"]`);
+  if (!shell) return false;
+  const content = shell.querySelector(':scope > .content');
+  const rail = shell.querySelector('#staff-nav');
+  if (!content || !rail) return false;
+  const pages = routes[section];
+  if (!pages || !Object.hasOwn(pages, page)) return false;
+  const [title, , render] = pages[page];
+  const target = `#/${section}/${page}`;
+  for (const a of $$('nav a', rail)) {
+    const active = a.getAttribute('href') === target;
+    a.classList.toggle('current', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  }
+  content.classList.remove('cc-enter');
+  content.innerHTML = `${pageHeader(title, descriptions[page])}${render()}`;
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    void content.offsetWidth;
+    content.classList.add('cc-enter');
+  }
+  return true;
 }
 actions.rail = () => {
   document.body.classList.toggle('rail-folded');

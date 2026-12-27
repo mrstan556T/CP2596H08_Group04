@@ -200,7 +200,8 @@ OUTER APPLY(SELECT TOP 1 BookingID converted FROM Bookings WHERE BuyerID=f.UserI
                 query =
                         "SELECT e.MaxCapacity c0,COUNT(t.TicketID)"
                                 + " c1,e.MaxCapacity-COUNT(t.TicketID)"
-                                + " c2,ROUND(100.0*COUNT(t.TicketID)/e.MaxCapacity,2) c3"
+                                + " c2,COALESCE(ROUND(100.0*COUNT(t.TicketID)/NULLIF(e.MaxCapacity,0),2),0)"
+                                + " c3"
                                 + tickets.replace(",'VOID'", "")
                                 + filter
                                 + " GROUP BY e.MaxCapacity";

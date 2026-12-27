@@ -2,7 +2,7 @@ import { canAppeal, changeRefund } from './rules.js';
 import { actions, modal, area as reason } from './ui.js';
 import { records } from './records.js';
 import { request } from './gateway.js';
-import { $, btn, forms, changes, esc, toast } from './ui.js';
+import { $, btn, forms, changes, esc, toast, paint } from './ui.js';
 import { empty, form, select, area, upload, panel, table } from './ui.js';
 export const tickets = () =>
   panel(
@@ -28,8 +28,27 @@ export function reviewForm() {
     'Submit review',
   );
 }
+let requestsCache = null;
+document.addEventListener('sessionchange', () => {
+  requestsCache = null;
+});
+
+function renderRequestsTable(rows) {
+  return table(
+    ['Event', 'Request', 'Status', 'Outcome', 'Next step'],
+    rows.map((r) => [
+      ...[r.title, r.type, r.status, r.outcome].map(esc),
+      canAppeal(r) ? btn('Appeal', 'appeal', r.id) : esc(r.nextOwner || '—'),
+    ]),
+    empty('No support requests yet', 'Submit a request below if you need help with an event or ticket.', 'life-buoy'),
+  );
+}
+
 export const disputes = () =>
-  panel('My requests', '<div id="requests" role="status">Sign in to see your requests.</div>') +
+  panel(
+    'My requests',
+    `<div id="requests" role="status">${requestsCache ? renderRequestsTable(requestsCache) : '<div class="cc-skel-table" aria-label="Loading requests"></div>'}</div>`,
+  ) +
   panel(
     'Contact support',
     form(
@@ -55,22 +74,26 @@ export const ledger = (coin = false) =>
 
 const requestTypes = ['EVENT_REPORT', 'REFUND', 'ATTENDEE_REPORT'];
 let lookup;
-export async function mountRequests() {
+export async function mountRequests(force = false) {
   const root = $('#requests');
   changes.supportType($('[name=supportType]'));
-  root.textContent = 'Loading requests…';
+  const cached = !force && requestsCache;
+  if (cached) {
+    if (!root.querySelector('.table')) root.innerHTML = renderRequestsTable(cached);
+  } else {
+    root.innerHTML = '<div class="cc-skel-table" aria-label="Loading requests"></div>';
+  }
   try {
     const rows = await request('support.list', {});
-    root.innerHTML = table(
-      ['Event', 'Request', 'Status', 'Outcome', 'Next step'],
-      rows.map((r) => [
-        ...[r.title, r.type, r.status, r.outcome].map(esc),
-        canAppeal(r) ? btn('Appeal', 'appeal', r.id) : esc(r.nextOwner || '—'),
-      ]),
-      '<p>No support requests yet.</p>',
-    );
+    if (!root.isConnected) return;
+    const changed = !cached || JSON.stringify(rows) !== JSON.stringify(cached);
+    requestsCache = rows;
+    if (changed) {
+      root.innerHTML = renderRequestsTable(rows);
+      paint();
+    }
   } catch {
-    root.textContent = 'Could not load support requests.';
+    if (!cached && root.isConnected) root.textContent = 'Could not load support requests.';
   }
 }
 changes.supportType = async (select) => {
@@ -103,6 +126,7 @@ forms.dispute = async (f) => {
   const body = new FormData(f);
   body.set('supportType', requestTypes[f.elements.supportType.value]);
   button.disabled = f.elements.supportType.disabled = true;
+  button.dataset.busy = 'true';
   try {
     const result = await request('support.create', body);
     if (!result?.id) throw new Error();
@@ -110,11 +134,13 @@ forms.dispute = async (f) => {
     f.reset();
     $('[data-preview]', f).hidden = true;
     toast('Request submitted.');
-    mountRequests();
+    requestsCache = null;
+    mountRequests(true);
   } catch {
     $('.feedback', f).textContent = 'Request not confirmed. Check your requests before sending again.';
     button.disabled = false;
   } finally {
+    delete button.dataset.busy;
     f.elements.supportType.disabled = false;
   }
 };
@@ -134,16 +160,20 @@ forms.appeal = async (f) => {
   const b = $('button[type=submit]', f);
   if (b.disabled) return;
   b.disabled = true;
+  b.dataset.busy = 'true';
   const data = new FormData(f);
   data.set('caseId', f.caseId);
   try {
     const r = await request('support.appeal', data);
     if (!r.id) throw Error();
     f.closest('dialog').close();
-    mountRequests();
+    requestsCache = null;
+    mountRequests(true);
     toast('Appeal submitted.');
   } catch {
     b.disabled = false;
     $('.feedback', f).textContent = 'Not confirmed. Check the ruling and 48-hour deadline.';
+  } finally {
+    delete b.dataset.busy;
   }
 };

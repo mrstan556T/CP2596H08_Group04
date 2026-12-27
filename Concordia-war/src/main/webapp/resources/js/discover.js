@@ -270,11 +270,11 @@ export function calendarPicks(period) {
 export function savedEvents() {
   loadEntries();
   const saved = entries.filter((e) => bookmarked(e.id));
-  return `<div id="bookmarks"><div class="between"><p>Saved on this device. Book tickets separately.</p>${saved.length ? btn(icon('calendar-plus') + ' Export calendar', 'exportSaved') : ''}</div>
+  return `<div id="bookmarks"><div class="between"><p>Bookmark events to keep track of them here. Book tickets separately.</p>${saved.length ? btn(icon('calendar-plus') + ' Export calendar', 'exportSaved') : ''}</div>
   ${
     saved.length
       ? `<div class="event-grid">${saved.map((e) => '<div>' + eventTile(e) + btn('Private note', 'note', e.id) + '</div>').join('')}</div>`
-      : `<div class="saved-empty">${icon('bookmark', 36)}<h2>Save plans for later</h2><p>Use the bookmark on any event to keep it here.</p><a class="new-event" href="#/member/discover">Explore events</a></div>`
+      : `<div class="saved-empty">${icon('bookmark', 32)}<h2>Save plans for later</h2><p>Use the bookmark on any event to keep it here.</p><a class="new-event" href="#/member/discover">Explore events</a></div>`
   }</div>`;
 }
 document.addEventListener('savedchange', () => {
@@ -528,7 +528,9 @@ actions.pickSubject = (i) => {
   filters.subject = filters.subject === i ? '' : i;
   pageSize = 6;
   results();
-  actions.scroll('events');
+  const eventsEl = $('#events');
+  if (eventsEl && eventsEl.getBoundingClientRect().top > window.innerHeight * 0.82)
+    actions.scroll('events');
 };
 actions.moreEvents = () => {
   const previous = pageSize;
@@ -645,6 +647,11 @@ export function mountDetails(key) {
 
 actions.retryCatalog = async (_, button) => {
   button.disabled = true;
-  await retryCatalog();
+  button.dataset.busy = 'true';
+  try {
+    await retryCatalog();
+  } finally {
+    delete button.dataset.busy;
+  }
   if (button.isConnected) actions.render();
 };

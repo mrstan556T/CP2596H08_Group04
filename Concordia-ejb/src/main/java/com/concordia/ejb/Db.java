@@ -11,9 +11,13 @@ import java.util.*;
 
 /** Per-call SQL helpers. Connections participate in the enclosing EJB transaction. */
 final class Db {
-    // Validate the actual database behind the pool before API or scheduled work.
+    private static volatile javax.sql.DataSource verifiedSource;
+    private static volatile Boolean azureExtended;
+
+    // Validate the actual database behind the pool once per DataSource before API or scheduled work.
     static Connection azure(javax.sql.DataSource source) throws SQLException {
         Connection connection = source.getConnection();
+        if (verifiedSource == source) return connection;
         try (var statement = connection.createStatement();
                 var result = statement.executeQuery(
                         "SELECT DB_NAME(), CAST(SERVERPROPERTY('EngineEdition') AS int)")) {
@@ -21,6 +25,7 @@ final class Db {
                     || result.getInt(2) != 5) {
                 throw new SQLException("Azure SQL concordiaDB is required.");
             }
+            verifiedSource = source;
             return connection;
         } catch (SQLException ex) {
             connection.close();
@@ -41,19 +46,22 @@ final class Db {
         this.role = role;
     }
 
+    private static void put(JsonObjectBuilder b, String k, Object v) {
+        if (v == null) b.addNull(k);
+        else if (v instanceof JsonValue j) b.add(k, j);
+        else if (v instanceof BigDecimal bd) b.add(k, bd);
+        else if (v instanceof Integer n) b.add(k, n);
+        else if (v instanceof Long n) b.add(k, n);
+        else if (v instanceof Number n) b.add(k, new BigDecimal(n.toString()));
+        else if (v instanceof Boolean flag) b.add(k, flag);
+        else if (v instanceof Timestamp t)
+            b.add(k, t.toLocalDateTime().atOffset(ZoneOffset.UTC).toString());
+        else b.add(k, v.toString());
+    }
+
     static JsonObject json(Object... pairs) {
         var b = Json.createObjectBuilder();
-        for (int i = 0; i < pairs.length; i += 2) {
-            String k = (String) pairs[i];
-            Object v = pairs[i + 1];
-            if (v == null) b.addNull(k);
-            else if (v instanceof JsonValue j) b.add(k, j);
-            else if (v instanceof Number n) b.add(k, new BigDecimal(n.toString()));
-            else if (v instanceof Boolean flag) b.add(k, flag);
-            else if (v instanceof Timestamp t)
-                b.add(k, t.toLocalDateTime().atOffset(ZoneOffset.UTC).toString());
-            else b.add(k, v.toString());
-        }
+        for (int i = 0; i < pairs.length; i += 2) put(b, (String) pairs[i], pairs[i + 1]);
         return b.build();
     }
 
@@ -78,6 +86,11 @@ final class Db {
                 : v == null || v == JsonValue.NULL ? "" : v.toString();
     }
 
+    String raw(String k) {
+        var v = input.get(k);
+        return v instanceof JsonString js ? js.getString() : "";
+    }
+
     String s(String k) {
         return str(input, k).strip();
     }
@@ -91,6 +104,12 @@ final class Db {
     int id(String k) {
         int i = Integer.parseInt(s(k));
         check(i > 0);
+        return i;
+    }
+
+    int range(String k, int min, int max) {
+        int i = Integer.parseInt(s(k));
+        check(i >= min && i <= max);
         return i;
     }
 
@@ -131,7 +150,7 @@ final class Db {
                     Object value = rs.getObject(i);
                     if (("bannerUrl".equalsIgnoreCase(key) || "avatarUrl".equalsIgnoreCase(key))
                             && !Media.publicPath(value)) continue;
-                    if (value != null) row.add(key, json(key, value).get(key));
+                    if (value != null) put(row, key, value);
                 }
                 result.add(row);
             }
@@ -157,13 +176,16 @@ final class Db {
     private Boolean extended;
 
     boolean extended() throws SQLException {
-        if (extended == null)
+        if (verifiedSource != null && azureExtended != null) return azureExtended;
+        if (extended == null) {
             extended =
                     one("SELECT COUNT(*) n FROM sys.tables WHERE schema_id=SCHEMA_ID('dbo') AND"
                             + " name IN"
                             + " ('EventOptions','RegistrationRequests','NotificationPreferences')")
                                     .getInt("n")
                             == 3;
+            if (verifiedSource != null && extended) azureExtended = Boolean.TRUE;
+        }
         return extended;
     }
 

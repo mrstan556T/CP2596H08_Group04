@@ -26,7 +26,12 @@ final class ManualGame {
             if (quiz) {
                 var options = q.getJsonArray("choices");
                 int n = q.getInt("correct");
-                check(options.size() == 4 && new HashSet<>(options).size() == 4);
+                check(
+                        options != null
+                                && options.size() == 4
+                                && n >= 0
+                                && n < options.size()
+                                && new HashSet<>(options).size() == 4);
                 for (var s : options.getValuesAs(JsonString.class)) check(!s.getString().isBlank());
                 clean.add(
                         json(

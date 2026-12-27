@@ -44,6 +44,7 @@ forms.reviewAction = async (f) => {
   const b = $('[type=submit]', f);
   if (b.disabled) return;
   b.disabled = true;
+  b.dataset.busy = 'true';
   try {
     const result = await request('reviews.decide', { ...f.review, ...Object.fromEntries(new FormData(f)) });
     if (result.status !== 'RECORDED') throw Error();
@@ -52,6 +53,8 @@ forms.reviewAction = async (f) => {
     actions.render();
   } catch {
     $('.feedback', f).textContent = 'Change not confirmed. Check review permissions and the edit period.';
+  } finally {
+    delete b.dataset.busy;
   }
 };
 export async function privateVenue(eventId, root) {
@@ -71,7 +74,10 @@ export async function privateVenue(eventId, root) {
 }
 
 actions.eventReviews = async (eventId) => {
-  const d = modal('Event reviews', '<section class="stack" aria-live="polite">Loading…</section>');
+  const d = modal(
+    'Event reviews',
+    '<section class="stack" aria-live="polite"><span class="cc-loading-inline">Loading reviews…</span></section>',
+  );
   const root = $('section', d);
   try {
     const event = await request('events.reviews', { eventId });

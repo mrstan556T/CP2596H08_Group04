@@ -1,6 +1,7 @@
 import { supportsRequests } from './data.js';
 import { draftTools, draftId, setDraftId, readDraft } from './drafts.js';
 import { request, eventPayload } from './gateway.js';
+import { getCachedProfile, getCachedRewards } from './home-sections.js';
 import { categoryField } from './categories.js';
 import {
   pageHeader,
@@ -41,17 +42,17 @@ export function creator() {
  <label class="file-choice">${icon('image-plus')} Upload cover image<input type="file" name="bannerFile" accept="image/jpeg,image/png,image/webp"></label>
 </div></div>
 <div class="write-event stack">${draftTools()}
- <fieldset class="stack"><legend>Event details</legend><input name="title" aria-label="Event name" placeholder="Event name" required maxlength="150">
+ <fieldset class="stack"><legend>Event details</legend><label>Event name<input name="title" aria-label="Event name" placeholder="Give your event a clear title" required maxlength="150"></label>
  ${categoryField()}</fieldset>
  <fieldset class="dates"><legend>Date and time</legend>${field('Starts', 'startDate', dateValue(start), 'datetime-local')}${field('Ends', 'endDate', dateValue(+start + 3600000), 'datetime-local')}<small>${icon('globe', 15)} Vietnam time · GMT+7</small></fieldset>
- <fieldset class="dates"><legend>Sale and admission windows</legend>${[
+ <fieldset class="stack"><legend>Sale and admission windows</legend><details class="optional-windows"><summary>Configure custom sale &amp; door windows <span>(optional)</span></summary><div class="dates">${[
    ['Sale opens', 'saleStart'],
    ['Sale closes', 'saleEnd'],
    ['Doors open', 'checkinStart'],
    ['Admission closes', 'checkinEnd'],
  ]
    .map(([title, key]) => field(title, key, '', 'datetime-local', ''))
-   .join('')}</fieldset>
+   .join('')}</div></details></fieldset>
  <fieldset class="stack"><legend>Location and description</legend>${field('Venue', 'venue', '', 'text', 'required maxlength="200" placeholder="Venue name and address"')}
  ${toggle('Reveal address only after booking', 'hideVenue')}
  <div class="description-field">${area('About', 'description', '', 'required placeholder="What can guests expect?"')}${btn(icon('wand-sparkles', 16) + ' Write with AI', 'idea', '', 'plain')}</div>
@@ -152,7 +153,7 @@ export function mountCreator() {
   if (!location.hash.startsWith('#/host/edit/') && saved?.values.get('revisionId')) saved = undefined;
   setDraftId(saved?.id);
   f.startDate.min = dateValue(Date.now());
-  request('profile.get', {})
+  getCachedProfile()
     .then((p) => {
       if (!f.title.isConnected) return;
       f.title.form.dataset.eligible = String(p.paidHostVerified === true && !p.salesRestricted);
@@ -169,7 +170,7 @@ export function mountCreator() {
     });
   {
     const selected = saved?.values.get('userVoucherId');
-    request('rewards.inventory', {})
+    getCachedRewards()
       .then((r) => {
         const picker = f.userVoucherId;
         if (!picker?.isConnected) return;
@@ -268,6 +269,7 @@ function openEditor(record) {
 actions.reviseEvent = async (id, button) => {
   if (button.disabled) return;
   button.disabled = true;
+  button.dataset.busy = 'true';
   try {
     const r = await request('hosting.revision', { eventId: id });
     if (!button.isConnected) return;
@@ -307,6 +309,7 @@ actions.reviseEvent = async (id, button) => {
     toast('Could not open this revision. Refresh the event status.');
   } finally {
     button.disabled = false;
+    delete button.dataset.busy;
   }
 };
 forms.event = (form) => {
@@ -389,6 +392,7 @@ forms.event = (form) => {
   button.onclick = async () => {
     if (button.disabled || !form.reportValidity()) return;
     button.disabled = true;
+    button.dataset.busy = 'true';
     try {
       const response = await request(event.revisionId ? 'events.resubmit' : 'events.submit', body);
       if (
@@ -398,6 +402,7 @@ forms.event = (form) => {
       )
         throw new Error();
       if (dialog.open) dialog.close();
+      document.dispatchEvent(new Event('hostingchange'));
       if (form.isConnected) {
         form.remove();
         saved = undefined;
@@ -409,6 +414,8 @@ forms.event = (form) => {
       $('.feedback', dialog).textContent =
         error.reason || 'Submission could not be confirmed. Check Hosting before trying again.';
       button.disabled = false;
+    } finally {
+      delete button.dataset.busy;
     }
   };
 };

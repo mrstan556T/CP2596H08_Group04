@@ -1,15 +1,20 @@
 import { request, resolveCheckoutPath } from './gateway.js';
-import { actions, btn, esc, $, paint } from './ui.js';
-import { signedIn, roleHome } from './auth.js';
+import { actions, btn, esc, icon, $, paint, toast } from './ui.js';
+import { signedIn, roleHome, isStaff, roleLabel } from './auth.js';
 import { eventById } from './discover.js';
 let receipt;
 const path = (id) => 'checkout/' + encodeURIComponent(id);
-actions.registerEvent = (id) =>
-  signedIn() ? actions.navigate(path(id)) : actions.auth('login', '@checkout:' + id);
+actions.registerEvent = (id) => {
+  if (isStaff()) {
+    toast('Read-only preview. Ticket registration is for member accounts only.');
+    return;
+  }
+  return signedIn() ? actions.navigate(path(id)) : actions.auth('login', '@checkout:' + id);
+};
 export function checkoutPage(id, done) {
   if (done)
     return `<div class="sheet"><h1>Registration status</h1>${receipt?.eventId === id && signedIn() ? `<p>${esc(receipt.title)} · ${esc(receipt.status.replaceAll('_', ' '))}</p><p>Reference ${esc(receipt.id)}</p>` : '<p>Check your tickets for the latest status.</p>'}<a href="#/member/tickets">My tickets</a></div>`;
-  return `<div class="sheet purchase"><a href="#/events/${encodeURIComponent(id)}">← Event details</a><h1>Checkout</h1><div id="purchase" class="panel stack" aria-live="polite">Checking availability…</div></div>`;
+  return `<div class="sheet purchase"><a href="#/events/${encodeURIComponent(id)}">← Event details</a><h1>Checkout</h1><div id="purchase" class="panel stack" aria-live="polite"><span class="cc-loading-inline">Checking availability…</span></div></div>`;
 }
 document.addEventListener('sessionchange', () => (receipt = undefined));
 export async function startCheckout(id) {
@@ -18,6 +23,11 @@ export async function startCheckout(id) {
   if (!root) return;
   if (!signedIn()) {
     root.innerHTML = btn('Sign in to continue', 'auth', 'login', 'primary');
+    return;
+  }
+  if (isStaff()) {
+    root.innerHTML = `<div class="staff-readonly-note" role="note">${icon('eye', 16)}<span><strong>${esc(roleLabel())} · Read-only preview</strong> — Ticket checkout is restricted to member accounts.</span></div><div class="row"><a class="new-event" href="#/${roleHome()}">Back to Workspace</a></div>`;
+    paint();
     return;
   }
   if (
@@ -68,6 +78,8 @@ export async function startCheckout(id) {
       if (list.length) {
         busy = true;
         root.querySelectorAll('button').forEach((b) => (b.disabled = true));
+        const primaryBtn = $('.primary', root);
+        if (primaryBtn) primaryBtn.dataset.busy = 'true';
         try {
           const result = await request('registration.invite', {
             eventId: id,
@@ -86,6 +98,7 @@ export async function startCheckout(id) {
             );
         } catch {
           root.querySelectorAll('button').forEach((b) => (b.disabled = false));
+          if (primaryBtn) delete primaryBtn.dataset.busy;
           feedback('Invitations unavailable or declined. No payment was made.');
         } finally {
           ((newOrder = false), (busy = false));
@@ -100,6 +113,8 @@ export async function startCheckout(id) {
       return feedback('Your quote or consent has expired. Go back to the event and try again.');
     busy = true;
     root.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    const confirmBtn = $('.primary', root);
+    if (confirmBtn) confirmBtn.dataset.busy = 'true';
     try {
       const r = await request('registration.confirm', {
         quoteId: quote.id,
@@ -126,6 +141,7 @@ export async function startCheckout(id) {
       document.dispatchEvent(new CustomEvent('ticketperiod', { detail: quote.startDate }));
       actions.navigate('receipt/' + encodeURIComponent(id));
     } catch {
+      if (confirmBtn) delete confirmBtn.dataset.busy;
       feedback('Registration not confirmed. Check My tickets before retrying.');
     }
   };
@@ -145,7 +161,7 @@ export async function startCheckout(id) {
     );
   }
   async function refresh() {
-    root.textContent = 'Checking availability…';
+    root.innerHTML = '<span class="cc-loading-inline">Checking availability…</span>';
     try {
       const q = await request('registration.quote', {
         newOrder,

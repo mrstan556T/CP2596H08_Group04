@@ -9,7 +9,7 @@
 | Booking, Finance | Báo giá gắn phiên người dùng, vé cá nhân và nhóm, điểm danh, ví, ký quỹ và xử lý hoàn tiền |
 | Rewards | Cấu hình trò chơi, ghi sổ xu, mốc thành tích, kho ưu đãi và đổi voucher |
 | Records | Danh sách theo quyền, quyết định có kiểm tra trạng thái, báo cáo và lịch sử |
-| Media, Assistant | Blob dùng SAS phía server. UC-12 tạm dừng, API trả HTTP 503 trước khi truy cập SQL hay gọi Gemini. Minh chứng chỉ trả cho người xử lý đúng giai đoạn qua `support.evidence` |
+| Media, Assistant | Blob dùng SAS phía server (`Tls.httpClient()` tái sử dụng kết nối). UC-12 đọc-duy-nhất theo vai trò qua Azure SQL + Gemini REST API (chỉ hiện sau đăng nhập; trả HTTP 503 khi chưa cấu hình hoặc Gemini gián đoạn). Minh chứng chỉ trả cho người xử lý đúng giai đoạn qua `support.evidence` |
 
 ## Vận hành
 
@@ -17,8 +17,8 @@
 - Đơn đăng ký nhóm yêu cầu xác nhận từng người. Danh sách chờ và duyệt tại My events chỉ dùng sau migration. Host gửi lời mời mua khi có chỗ. Chấp thuận chưa giữ ghế. Người tham dự phải hoàn tất checkout.
 - Lời nhắc hiển thị trong Inbox. Gmail dành cho OTP và thư mời Moderator. QtMaintenance chỉ chạy khi bật tham số JVM `-Dconcordia.maintenance.enabled=true`. Để gửi hàng đợi thư nền, bật thêm `-Dconcordia.mail.enabled=true`. Cả hai mặc định tắt. Việc bật sẽ ghi dữ liệu và có thể gửi thư thật.
 - Ảnh công khai đi qua `media/<id>`. Ảnh minh chứng có tiền tố riêng trong container. Tài khoản nắm SAS đọc được cả hai loại. Việc ghi Blob và gửi SMTP nằm ngoài khả năng hoàn tác của SQL. Khi vận hành cần kiểm soát ảnh mồ côi và gia hạn SAS.
-- Dữ liệu nghiệp vụ dùng SQL. Bản nháp chưa xuất bản thuộc trình duyệt của người tạo. Chưa có cổng thanh toán thật. Khoản ghi sổ USD tuân theo cơ chế mô phỏng của đồ án.
-- Chưa có xác nhận chạy thật từ đầu đến cuối với dịch vụ Gmail và Blob. Cần kiểm tra lại bằng tài khoản được cấp khi đã có cấu hình. Kiểm thử các quyền bằng tài khoản riêng trên môi trường kiểm thử trước khi mở truy cập công khai.
+- Dữ liệu nghiệp vụ dùng Azure SQL (`concordiaDB`, 25 bảng). Bản nháp chưa xuất bản thuộc trình duyệt của người tạo. Chưa có cổng thanh toán thật; mọi khoản ghi sổ USD tuân theo cơ chế USD mô phỏng của đồ án.
+- Khi triển khai trên máy mới, kiểm tra kết nối Gmail SMTP, Azure Blob Private và Gemini bằng file `config/services.local.properties` (tuyệt đối không đưa lên Git).
 
 ## Thao tác bổ sung ở backend
 

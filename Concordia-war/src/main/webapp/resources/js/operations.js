@@ -41,8 +41,13 @@ const date = (iso) =>
   });
 let pending,
   events = [],
+  hostingCache = null,
+  moderationCache = new Map(),
   submissions = [],
   selectedId = '';
+document.addEventListener('hostingchange', () => {
+  hostingCache = null;
+});
 function put(root, html) {
   if (!root.isConnected) return;
   root.innerHTML = html;
@@ -52,7 +57,7 @@ function put(root, html) {
 async function read(root, operation, data, render) {
   pending?.abort();
   const controller = (pending = new AbortController());
-  root.innerHTML = '<p role="status">Loading…</p>';
+  root.innerHTML = '<div class="cc-skel-card" role="status" aria-label="Loading"></div>';
   try {
     const rows = await request(operation, data, controller.signal);
     if (!Array.isArray(rows)) throw new Error();
@@ -84,10 +89,9 @@ changes.eventStatus = (field) => {
     .querySelectorAll('[data-do=queueStatus]')
     .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === field.value)));
   const root = $('#review-queue');
+  if (!root) return;
   const key = field.value;
-  submissions = [];
-
-  read(root, 'moderation.list', { status: key }, (rows) => {
+  const renderQueue = (rows) => {
     submissions = rows.filter((e) => e.status === key && e.assigned !== false);
     return table(
       ['Event', 'Organizer', 'Submitted (GMT+7)', ''],
@@ -100,7 +104,33 @@ changes.eventStatus = (field) => {
       ]),
       empty('No events in this view', 'Try another review status.', 'calendar-check'),
     );
-  });
+  };
+  pending?.abort();
+  const controller = (pending = new AbortController());
+  const cached = moderationCache.get(key);
+  if (cached) {
+    put(root, renderQueue(cached));
+  } else {
+    submissions = [];
+    root.innerHTML = '<div class="cc-skel-table" role="status" aria-label="Loading"></div>';
+  }
+  request('moderation.list', { status: key }, controller.signal)
+    .then((rows) => {
+      if (!Array.isArray(rows)) throw new Error();
+      if (controller.signal.aborted || !root.isConnected) return;
+      const changed = !cached || JSON.stringify(rows) !== JSON.stringify(cached);
+      moderationCache.set(key, rows);
+      if (changed) put(root, renderQueue(rows));
+    })
+    .catch(() => {
+      if (!cached && !controller.signal.aborted && root.isConnected) {
+        put(root, '<p role="alert">Unable to load records.</p>' + btn('Try again', 'retryRecords'));
+        actions.retryRecords = () => {
+          moderationCache.delete(key);
+          changes.eventStatus(field);
+        };
+      }
+    });
 };
 const decisions = {
   APPROVE: 'Approve',
@@ -152,6 +182,7 @@ forms.decision = async (form) => {
   const button = $('button[type=submit]', form);
   if (button.disabled) return;
   button.disabled = true;
+  button.dataset.busy = 'true';
   form.elements.decision.disabled = true;
   form.elements.reason.readOnly = true;
   try {
@@ -183,6 +214,7 @@ forms.decision = async (form) => {
       throw new Error();
     if (!form.isConnected) return;
     form.closest('dialog').close();
+    moderationCache.clear();
     toast('Review recorded.');
     changes.eventStatus($('[name=eventStatus]'));
   } catch {
@@ -196,6 +228,8 @@ forms.decision = async (form) => {
       form.elements.reason.readOnly = false;
       button.textContent = 'Retry decision';
     }
+  } finally {
+    delete button.dataset.busy;
   }
 };
 
@@ -220,46 +254,41 @@ export const eventTools = (id) =>
   panel(
     '',
     `<label>Hosted event<select name="hostedEvent" disabled><option value="">Select event</option></select></label>
-  <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"></div>`,
+  <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"><div class="cc-skel-card" aria-label="Loading event tools"></div></div>`,
   ) +
   (id === 'hostReports'
     ? reports(['Free and paid tickets', 'Occupancy', 'Registrations, check-ins and no-shows'])
     : '');
-export function mountOperations() {
-  pending?.abort();
-  guests = [];
-  events = [];
-  if ($('#review-queue')) changes.eventStatus($('[name=eventStatus]'));
-  const root = $('#guest-tools');
-  const hosting = $('#hosted-list');
-  if (!root && !hosting) return;
-  const target = root || hosting;
-
-  read(target, 'hosting.list', {}, (rows) => {
-    rows = rows.filter(
-      (e) =>
-        !e.revoked &&
-        (e.isHelper
-          ? ['checkin', 'attendees'].includes(root?.dataset.mode)
-          : e.isOwner !== false && !e.hostLocked),
+function renderHosting(target, hosting, root, rawRows) {
+  const rows = rawRows.filter(
+    (e) =>
+      !e.revoked &&
+      (e.isHelper
+        ? ['checkin', 'attendees'].includes(root?.dataset.mode)
+        : e.isOwner !== false && !e.hostLocked),
+  );
+  events = rows;
+  if (hosting)
+    return table(
+      ['Event', 'Starts (GMT+7)', 'Review status', 'Notes', ''],
+      rows.map((e) => [
+        esc(e.title),
+        date(e.startDate),
+        status(e.status),
+        esc(e.note || '—'),
+        (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
+          (e.requests ? btn('Requests (' + e.requests + ')', 'viewRequests', e.id) : '') +
+          (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : '') +
+          (canCancelEvent(e) ? btn('Cancel event', 'cancelHosted', e.id) : ''),
+      ]),
+      empty(
+        'No hosted events yet',
+        'Publish your first event to track reviews, registrations and payouts.',
+        'calendar-plus',
+      ) + '<div class="center"><a class="new-event" href="#/member/create">Create event</a></div>',
     );
-    events = rows;
-    if (hosting)
-      return table(
-        ['Event', 'Starts (GMT+7)', 'Review status', 'Notes', ''],
-        rows.map((e) => [
-          esc(e.title),
-          date(e.startDate),
-          status(e.status),
-          esc(e.note || '—'),
-          (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
-            (e.requests ? btn('Requests (' + e.requests + ')', 'viewRequests', e.id) : '') +
-            (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : '') +
-            (canCancelEvent(e) ? btn('Cancel event', 'cancelHosted', e.id) : ''),
-        ]),
-        '<p>No hosted events yet.</p>',
-      );
-    const picker = $('[name=hostedEvent]');
+  const picker = $('[name=hostedEvent]');
+  if (picker) {
     picker.innerHTML =
       '<option value="">Choose an event</option>' +
       rows
@@ -272,8 +301,49 @@ export function mountOperations() {
         if (picker.isConnected) changes.hostedEvent(picker);
       });
     }
-    return rows.length ? '<p>Select an event to continue.</p>' : '<p>No hosted events yet.</p>';
-  });
+  }
+  return rows.length
+    ? '<p>Select an event to continue.</p>'
+    : empty(
+        'No hosted events yet',
+        'Create your first event to manage attendees, QR check-in and reports.',
+        'calendar-plus',
+      ) + '<div class="center"><a class="new-event" href="#/member/create">Create event</a></div>';
+}
+export function mountOperations() {
+  pending?.abort();
+  guests = [];
+  events = [];
+  if ($('#review-queue')) changes.eventStatus($('[name=eventStatus]'));
+  const root = $('#guest-tools');
+  const hosting = $('#hosted-list');
+  if (!root && !hosting) return;
+  const target = root || hosting;
+
+  const cached = hostingCache;
+  if (cached) {
+    put(target, renderHosting(target, hosting, root, cached));
+  } else {
+    target.innerHTML = '<div class="cc-skel-card" role="status" aria-label="Loading"></div>';
+  }
+  const controller = (pending = new AbortController());
+  request('hosting.list', {}, controller.signal)
+    .then((rows) => {
+      if (!Array.isArray(rows)) throw new Error();
+      if (controller.signal.aborted || !target.isConnected) return;
+      const changed = !cached || JSON.stringify(rows) !== JSON.stringify(cached);
+      hostingCache = rows;
+      if (changed) put(target, renderHosting(target, hosting, root, rows));
+    })
+    .catch(() => {
+      if (!cached && !controller.signal.aborted && target.isConnected) {
+        put(target, '<p role="alert">Unable to load records.</p>' + btn('Try again', 'retryRecords'));
+        actions.retryRecords = () => {
+          hostingCache = null;
+          mountOperations();
+        };
+      }
+    });
 }
 changes.hostedEvent = (picker) => {
   pending?.abort();
@@ -415,6 +485,8 @@ document.addEventListener('sessionchange', () => {
   pending?.abort();
   guests = [];
   events = [];
+  hostingCache = null;
+  moderationCache.clear();
   submissions = [];
   selectedId = '';
 });
@@ -458,6 +530,7 @@ actions.guestDecision = (i) => {
     const button = $(decision === 'APPROVE' ? '[data-do=approveGuest]' : '[data-do=declineGuest]', d);
     button.onclick = async () => {
       d.querySelectorAll('.body button').forEach((el) => (el.disabled = true));
+      button.dataset.busy = 'true';
       try {
         const result = await request('hosting.decideGuest', {
           eventId,
@@ -476,6 +549,8 @@ actions.guestDecision = (i) => {
         if ($('#guest-tools') && selectedId === eventId) changes.hostedEvent($('[name=hostedEvent]'));
       } catch {
         $('.feedback', d).textContent = 'Decision not confirmed. Refresh the guest list before retrying.';
+      } finally {
+        delete button.dataset.busy;
       }
     };
   }
@@ -540,6 +615,7 @@ forms.hostOperation = async (f) => {
     b = $('[type=submit]', f);
   if (b.disabled || ownerEvent() !== event) return;
   b.disabled = true;
+  b.dataset.busy = 'true';
   try {
     const r = await request('hosting.' + key, {
       eventId: event.id,
@@ -548,10 +624,13 @@ forms.hostOperation = async (f) => {
     });
     if (!['UPDATED', 'CLOSED', 'REVOKED', 'GRANTED', 'UNDONE'].includes(r.status)) throw Error();
     f.closest('dialog').close();
+    hostingCache = null;
     toast('Attendance record updated.');
     mountOperations();
   } catch {
     $('.feedback', f).textContent = 'Update not confirmed. Refresh to check access and attendance.';
+  } finally {
+    delete b.dataset.busy;
   }
 };
 
@@ -584,6 +663,7 @@ forms.cancelHosted = async (f) => {
     b = $('[type=submit]', f);
   if (b.disabled) return;
   b.disabled = true;
+  b.dataset.busy = 'true';
   try {
     if (!canCancelEvent(e)) throw Error();
     const r = await request('hosting.cancel', {
@@ -593,15 +673,21 @@ forms.cancelHosted = async (f) => {
     });
     if (r.id !== e.id || !['CANCELLED', 'CANCELED'].includes(r.status)) throw Error();
     f.closest('dialog').close();
+    hostingCache = null;
     mountOperations();
     toast('Event cancellation confirmed.');
   } catch {
     $('.feedback', f).textContent = 'Cancellation not confirmed. Refresh the event status before retrying.';
+  } finally {
+    delete b.dataset.busy;
   }
 };
 
 actions.viewRequests = async (eventId) => {
-  const d = modal('Registration requests', '<section class="stack" aria-live="polite">Loading…</section>');
+  const d = modal(
+    'Registration requests',
+    '<section class="stack" aria-live="polite"><span class="cc-loading-inline">Loading requests…</span></section>',
+  );
   const list = $('section', d);
   try {
     const rows = await request('hosting.requests', { eventId });
