@@ -33,6 +33,8 @@ const states = {
   REMOVED: 'Removed',
 };
 const status = (key) => (Object.hasOwn(states, key) ? states[key] : 'Unknown');
+const hostStatusTone = (key) =>
+  ({ PUBLISHED: 'ok', APPROVED: 'ok', PENDING_REVIEW: 'warn', CHANGES_REQUESTED: 'warn', POSTPONED: 'warn', REJECTED: 'danger', CANCELLED: 'danger', REMOVED: 'danger' })[key] || 'neutral';
 const date = (iso) =>
   new Date(iso).toLocaleString('en-US', {
     timeZone: 'Asia/Ho_Chi_Minh',
@@ -64,52 +66,75 @@ async function read(root, operation, data, render) {
     if (!controller.signal.aborted && root.isConnected) put(root, render(rows));
   } catch {
     if (!controller.signal.aborted) {
-      put(root, '<p role="alert">Unable to load records.</p>' + btn('Retry', 'retryRecords'));
+      put(root, `<div class="cc-error-box" role="alert"><span>Unable to load records.</span>${btn('Retry', 'retryRecords', '', 'outline')}</div>`);
       actions.retryRecords = () => read(root, operation, data, render);
     }
   }
 }
+const PRIMARY_QUEUE_STATES = ['PENDING_REVIEW', 'CHANGES_REQUESTED', 'APPROVED', 'PUBLISHED', 'REJECTED', 'CANCELLED'];
+let queueSearch = '';
 export const queue = () =>
   panel(
     '',
-    `<div class="queue-tabs" role="group" aria-label="Review status">${Object.entries(states)
-      .map(([k, v], i) => btn(v, 'queueStatus', k, '', `aria-pressed="${!i}"`))
-      .join('')}</div><label hidden>Review status<select name="eventStatus">${Object.entries(states)
-      .map(([k, v]) => `<option value="${k}">${v}</option>`)
-      .join('')}</select></label>
-    <div id="review-queue" aria-live="polite"></div>`,
+    `<div class="table-toolbar triage-bar smart-bar" data-dirty="false">
+      <div class="seg-tabs queue-tabs" role="tablist" aria-label="Review status">${PRIMARY_QUEUE_STATES.map((k, i) => btn(states[k], 'queueStatus', k, '', `role="tab" aria-selected="${!i}" aria-pressed="${!i}"`)).join('')}</div>
+      <div class="triage-controls">
+        <select name="eventStatus" hidden aria-hidden="true">${Object.entries(states)
+          .map(([k, v]) => `<option value="${k}">${v}</option>`)
+          .join('')}</select>
+        <div class="smart-search">${icon('search', 15)}<input type="search" name="queueQuery" aria-label="Filter queue" placeholder="Search event or organizer…" value="${esc(queueSearch)}"></div>
+        ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+      </div>
+    </div>
+    <div id="review-queue"></div>`,
   );
-actions.queueStatus = (id) => {
-  const select = $('[name=eventStatus]');
-  select.value = id;
-  changes.eventStatus(select);
-};
-changes.eventStatus = (field) => {
-  document
-    .querySelectorAll('[data-do=queueStatus]')
-    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.id === field.value)));
-  const root = $('#review-queue');
-  if (!root) return;
-  const key = field.value;
-  const renderQueue = (rows) => {
-    submissions = rows.filter((e) => e.status === key && e.assigned !== false);
-    return table(
-      ['Event', 'Organizer', 'Submitted (GMT+7)', ''],
+function drawQueueRows(root, key, rows) {
+  const q = queueSearch.trim().toLowerCase();
+  const base = rows.filter((e) => e.status === key && e.assigned !== false);
+  submissions = q
+    ? base.filter((e) => `${e.title || ''} ${e.organizer || ''}`.toLowerCase().includes(q))
+    : base;
+  put(
+    root,
+    table(
+      ['Event', 'Organizer', 'Submitted (GMT+7)', 'Action'],
       submissions.map((e, i) => [
         esc(e.title),
         esc(e.organizer),
         date(e.submittedAt),
-        btn('Review', 'inspectSubmission', i) +
-          (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : ''),
+        `<div class="cell-actions">${btn('Review', 'inspectSubmission', i)}${e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : ''}</div>`,
       ]),
-      empty('No events in this view', 'Try another review status.', 'calendar-check'),
-    );
-  };
+      empty('No events in this view', 'Try another review status or clear your filter.', 'calendar-check'),
+    ),
+  );
+}
+document.addEventListener('input', (e) => {
+  if (e.target.name !== 'queueQuery') return;
+  queueSearch = e.target.value;
+  const key = $('[name=eventStatus]')?.value;
+  const root = $('#review-queue');
+  if (key && root && moderationCache.has(key)) drawQueueRows(root, key, moderationCache.get(key));
+});
+actions.queueStatus = (id) => {
+  const select = $('[name=eventStatus]');
+  if (!select) return;
+  select.value = id;
+  changes.eventStatus(select);
+};
+changes.eventStatus = (field) => {
+  document.querySelectorAll('[data-do=queueStatus]').forEach((b) => {
+    const active = b.dataset.id === field.value;
+    b.setAttribute('aria-pressed', String(active));
+    b.setAttribute('aria-selected', String(active));
+  });
+  const root = $('#review-queue');
+  if (!root) return;
+  const key = field.value;
   pending?.abort();
   const controller = (pending = new AbortController());
   const cached = moderationCache.get(key);
   if (cached) {
-    put(root, renderQueue(cached));
+    drawQueueRows(root, key, cached);
   } else {
     submissions = [];
     root.innerHTML = '<div class="cc-skel-table" role="status" aria-label="Loading"></div>';
@@ -120,7 +145,7 @@ changes.eventStatus = (field) => {
       if (controller.signal.aborted || !root.isConnected) return;
       const changed = !cached || JSON.stringify(rows) !== JSON.stringify(cached);
       moderationCache.set(key, rows);
-      if (changed) put(root, renderQueue(rows));
+      if (changed) drawQueueRows(root, key, rows);
     })
     .catch(() => {
       if (!cached && !controller.signal.aborted && root.isConnected) {
@@ -153,13 +178,23 @@ actions.inspectSubmission = (i) => {
         : [];
   for (const key of ['POSTPONE', 'CANCEL', 'CLEAR_ADMISSION'])
     if (e.assigned && e.actions?.includes(key)) choices.push(key);
-  const html = `${e.approved ? '<h3>Approved version</h3><p>' + esc(e.approved.title) + ' · ' + date(e.approved.startDate) + '</p><p>' + esc(e.approved.description) + '</p><h3>Proposed changes</h3>' : ''}
- ${e.scheduleChange || (e.approved?.startDate && e.approved.startDate !== e.startDate) ? '<p>Sales paused. Publication requires saved buyer and holder notices. A delayed email does not delay refund eligibility.</p>' : ''}
- <p>${esc(e.evidenceSummary)}</p>${(e.history || []).map((item) => '<p>' + esc(item.status) + ' · ' + esc(item.reason) + '</p>').join('')}<h2>${esc(e.title)}</h2><p>${esc(e.organizer)} · ${status(e.status)}</p>
-    <p>${date(e.startDate)} – ${date(e.endDate)} (GMT+7)</p>
-    <p>${esc(e.category)} · ${esc(e.maxCapacity)} guests · ${esc(e.ticketPrice)} ${esc(e.currency || 'USD')}</p>
-    <p class="private-location">${e.hideVenue ? 'Private venue' : esc(e.venue)}</p>
-    <p>${esc(e.description)}</p>${e.note ? '<p>' + esc(e.note) + '</p>' : ''}`;
+  const priceLabel = Number(e.ticketPrice) > 0 ? `${esc(e.ticketPrice)} ${esc(e.currency || 'USD')}` : 'Free';
+  const html = `${e.approved ? '<div class="review-diff"><strong>Approved version</strong><p>' + esc(e.approved.title) + ' · ' + date(e.approved.startDate) + '</p></div>' : ''}
+ ${e.scheduleChange || (e.approved?.startDate && e.approved.startDate !== e.startDate) ? '<p class="review-alert">Schedule changed: sales paused until buyer &amp; holder notices commit.</p>' : ''}
+ <div class="review-summary">
+   <div class="review-head"><h3>${esc(e.title)}</h3><span class="status-badge" data-tone="${hostStatusTone(e.status)}">${status(e.status)}</span></div>
+   <dl class="review-meta-grid">
+     <div><dt>Organizer</dt><dd>${esc(e.organizer)}</dd></div>
+     <div><dt>Category</dt><dd>${esc(e.category)} · ${priceLabel}</dd></div>
+     <div><dt>Schedule</dt><dd>${date(e.startDate)} – ${date(e.endDate)}</dd></div>
+     <div><dt>Capacity</dt><dd>${esc(e.maxCapacity)} guests</dd></div>
+     <div class="full"><dt>Venue</dt><dd class="private-location">${e.hideVenue ? 'Private venue' : esc(e.venue)}</dd></div>
+   </dl>
+   ${e.description ? `<p class="review-desc">${esc(e.description)}</p>` : ''}
+   ${e.evidenceSummary ? `<p class="review-note">${esc(e.evidenceSummary)}</p>` : ''}
+   ${e.note ? `<p class="review-note">${esc(e.note)}</p>` : ''}
+   ${(e.history || []).map((item) => '<p class="review-note">' + esc(item.status) + ' · ' + esc(item.reason) + '</p>').join('')}
+ </div>`;
   const d = modal(
     'Review submission',
     html +
@@ -257,7 +292,7 @@ export const eventTools = (id) =>
   <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"><div class="cc-skel-card" aria-label="Loading event tools"></div></div>`,
   ) +
   (id === 'hostReports'
-    ? reports(['Free and paid tickets', 'Occupancy', 'Registrations, check-ins and no-shows'])
+    ? reports(['Free and paid tickets', 'Occupancy', 'Registrations, check-ins and no-shows'], 'Event analytics')
     : '');
 function renderHosting(target, hosting, root, rawRows) {
   const rows = rawRows.filter(
@@ -270,16 +305,18 @@ function renderHosting(target, hosting, root, rawRows) {
   events = rows;
   if (hosting)
     return table(
-      ['Event', 'Starts (GMT+7)', 'Review status', 'Notes', ''],
+      ['Event', 'Starts (GMT+7)', 'Review status', 'Notes', 'Actions'],
       rows.map((e) => [
         esc(e.title),
         date(e.startDate),
-        status(e.status),
+        `<span class="status-badge" data-tone="${hostStatusTone(e.status)}">${esc(status(e.status))}</span>`,
         esc(e.note || '—'),
-        (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
+        `<div class="cell-actions">${
+          (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
           (e.requests ? btn('Requests (' + e.requests + ')', 'viewRequests', e.id) : '') +
           (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : '') +
-          (canCancelEvent(e) ? btn('Cancel event', 'cancelHosted', e.id) : ''),
+          (canCancelEvent(e) ? btn('Cancel event', 'cancelHosted', e.id, 'danger-outline') : '')
+        }</div>`,
       ]),
       empty(
         'No hosted events yet',
@@ -295,8 +332,15 @@ function renderHosting(target, hosting, root, rawRows) {
         .map((e) => `<option value="${esc(e.id)}">${esc(e.title)} · ${date(e.startDate)}</option>`)
         .join('');
     picker.disabled = !rows.length;
-    if (rows.some((e) => String(e.id) === selectedId)) {
-      picker.value = selectedId;
+    const autoPick =
+      rows.some((e) => String(e.id) === selectedId)
+        ? selectedId
+        : ['hostReports', 'attendees', 'checkin'].includes(root?.dataset.mode) && rows.length
+          ? String(rows[0].id)
+          : '';
+    if (autoPick) {
+      selectedId = autoPick;
+      picker.value = autoPick;
       queueMicrotask(() => {
         if (picker.isConnected) changes.hostedEvent(picker);
       });
@@ -352,7 +396,15 @@ changes.hostedEvent = (picker) => {
   const event = events.find((e) => String(e.id) === selectedId);
   if (!event) return put(root, '<p>Select an event to continue.</p>');
   if (root.dataset.mode === 'hostReports') {
-    put(root, '<p>Sales and attendance for this event only.</p>');
+    put(
+      root,
+      `<div class="host-report-bar">
+        <div class="host-report-meta"><span class="status-badge" data-tone="${hostStatusTone(event.status)}">${esc(status(event.status))}</span><span>${date(event.startDate)}</span></div>
+        <div class="quick-links">
+          <a href="#/member/wallet">${icon('wallet', 14)} Wallet</a>
+        </div>
+      </div>`,
+    );
     const reportPicker = $('[name=reportName]');
     if (reportPicker) reportPicker.dispatchEvent(new Event('change', { bubbles: true }));
     return;
@@ -363,7 +415,7 @@ changes.hostedEvent = (picker) => {
         ? rows.map(({ displayName, ticketLabel, status }) => ({ displayName, ticketLabel, status }))
         : rows;
 
-      return `${event.isHelper ? '' : `<div class="row">${btn('Manage helpers', 'helperAccess')}${event.attendanceClosed ? '' : (Date.now() >= Date.parse(event.endDate) && Date.now() < Date.parse(event.endDate) + 1800000 ? btn('Close attendance', 'closeAttendance') : '') + btn('Undo admission', 'undoEntry')}${btn('Export roster', 'rosterDownload')}</div><p>Unclosed attendance is referred for verification 30 minutes after the end. Financial authority stays with Management.</p>`}<label>Find a guest<input type="search" name="guestQuery" placeholder="Name or ticket"></label><div id="guest-list">${guestList('')}</div>`;
+      return `<div class="attendees-toolbar"><input type="search" name="guestQuery" aria-label="Find a guest" placeholder="Search guest or ticket…">${event.isHelper ? '' : `<div class="row">${btn('Helpers', 'helperAccess')}${event.attendanceClosed ? '' : (Date.now() >= Date.parse(event.endDate) && Date.now() < Date.parse(event.endDate) + 1800000 ? btn('Close attendance', 'closeAttendance') : '') + btn('Undo', 'undoEntry')}${btn('Export', 'rosterDownload')}</div>`}</div><div id="guest-list">${guestList('')}</div>`;
     });
   } else if (!admissionAllowed(event)) {
     put(root, empty('Check-in closed', 'Your event must be approved and open for check-in.', 'clock'));
@@ -491,6 +543,12 @@ document.addEventListener('sessionchange', () => {
   selectedId = '';
 });
 
+function guestTone(s) {
+  if (['VALID', 'ADMITTED', 'CHECKED_IN', 'APPROVED'].includes(s)) return 'ok';
+  if (['PENDING_APPROVAL', 'WAITLISTED'].includes(s)) return 'warn';
+  if (['CANCELLED', 'REFUNDED', 'REJECTED', 'VOIDED'].includes(s)) return 'danger';
+  return 'neutral';
+}
 function guestList(query) {
   const needle = query.trim().toLowerCase();
   return table(
@@ -501,7 +559,7 @@ function guestList(query) {
         [
           esc(r.displayName),
           esc(r.ticketLabel),
-          esc(r.status).replaceAll('_', ' '),
+          `<span class="status-badge" data-tone="${guestTone(r.status)}">${esc(r.status).replaceAll('_', ' ')}</span>`,
           !events.find((e) => String(e.id) === selectedId)?.isHelper &&
           r.status === 'PENDING_APPROVAL' &&
           r.id &&

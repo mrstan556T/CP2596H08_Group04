@@ -33,7 +33,7 @@ export function registration(event) {
   if (event.sourceUrl) return '';
   if (isStaff())
     return `<div class="staff-readonly-note" role="note">${icon('eye', 16)}<span><strong>${esc(roleLabel())} · Read-only preview</strong> — Event registration is available to member accounts only.</span></div>`;
-  if (event.isOrganizer) return '<a href="#/member/events">Manage your event</a>';
+  if (event.isOrganizer) return '<a class="btn-outline-link" href="#/member/events">Manage your event</a>';
   if (['WAITLISTED', 'PENDING_APPROVAL', 'DECLINED'].includes(event.requestStatus))
     return '<p>' + event.requestStatus.replaceAll('_', ' ') + '</p>';
   if (
@@ -169,13 +169,24 @@ function cachedRowsFor(period) {
   return null;
 }
 
+function ticketBadgeTone(st) {
+  if (['VALID', 'ADMITTED', 'CONFIRMED', 'CHECKED_IN', 'ACCEPTED'].includes(st)) return 'ok';
+  if (['PENDING_PAYMENT', 'PENDING_APPROVAL', 'WAITLISTED', 'INVITED'].includes(st)) return 'warn';
+  if (['CANCELED', 'VOID', 'DECLINED', 'NO_SHOW', 'REFUNDED'].includes(st)) return 'danger';
+  return 'info';
+}
+
 function ticketsMarkup(rows) {
   return rows.length
     ? rows
         .map(
           (r, i) =>
-            `<button type="button" class="ticket-link" data-ticket="${i}"><strong>${esc(r.title)}</strong>
-      <span>${date(r.startDate)}</span><span>${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span></button>`,
+            `<button type="button" class="ticket-link" data-ticket="${i}">
+              <strong class="ticket-title">${esc(r.title)}</strong>
+              <span class="ticket-date">${date(r.startDate)}</span>
+              <span class="status-badge" data-tone="${ticketBadgeTone(r.status)}">${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span>
+              ${icon('chevron-right', 15)}
+            </button>`,
         )
         .join('')
     : empty('No tickets for this period', 'Select another date or explore upcoming events.', 'ticket') +

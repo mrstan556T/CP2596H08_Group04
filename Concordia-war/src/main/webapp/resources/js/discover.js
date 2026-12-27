@@ -55,7 +55,7 @@ const venue = (e) =>
   online(e) ? 'Online' : e.hideVenue ? 'Private location' : e.venue || 'Venue to be announced';
 const score = (e) => Number(e.trendingScore ?? e.recentBookings ?? 0);
 let entries = [],
-  pageSize = 6;
+  pageSize = 9;
 const defaults = { query: '', subject: '', cost: 0, when: 0, area: '', tab: 'featured', day: '' };
 let filters = { ...defaults };
 let jumpToDate = false;
@@ -116,7 +116,7 @@ export function cityEdition(featured) {
 }
 actions.cityCategory = (subject) => {
   filters = { ...defaults, subject };
-  pageSize = 6;
+  pageSize = 9;
   jumpToDate = true;
   actions.navigate('member/discover');
 };

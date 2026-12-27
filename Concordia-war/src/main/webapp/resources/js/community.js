@@ -129,35 +129,24 @@ document.addEventListener('click', (e) => {
     actions.scroll('upcoming');
   }
 });
-const descriptions = {
-  tickets: 'Choose a date to see your tickets and events in Can Tho.',
-  hostReports: 'Review sales and attendance for your own events.',
-  events: 'Manage drafts and track events you organize.',
-  favorites: 'Return to events you saved to your account.',
-  games: 'Check in daily and play mini-games to earn rewards.',
-  store: 'Exchange coins for ticket and hosting discounts.',
-  achievements: 'Track attendance milestones for free and paid events.',
-  settings: 'Manage account security and optional alerts.',
-  notifications: 'Event updates, invitations and account activity.',
-  profile: 'Choose how your name appears on Concordia.',
-  wallet: 'Review balances and recent transactions.',
-  disputes: 'Get help with a registration or follow up on a request.',
-  checkin: 'Scan tickets and confirm attendance at the door.',
-  attendees: 'Review registrations and manage your guest list.',
-};
 function groupFor(id) {
   return memberGroups.find((g) => g.pages.includes(id)) || memberGroups[0];
 }
 function navLinksHtml(group, activeId) {
   return group.pages.map((k) => link(k, icon(pageIcons[k]) + pages[k][0], activeId === k)).join('');
 }
-function memberBodyHtml(id) {
-  return `${id === 'create' ? '' : pageHeader(pages[id][0], descriptions[id])}${pages[id][1](id)}`;
+function memberSubnavHtml(group, activeId) {
+  return `<div class="member-subnav page-heading" data-group="${group.key}">
+    <nav aria-label="${group.title}">${navLinksHtml(group, activeId)}</nav>
+  </div>`;
 }
-function sidebarFooterHtml(group) {
-  return group.key === 'account'
-    ? `<div class="sidebar-footer"><hr class="sidebar-sep">${btn(icon('log-out') + ' Sign out', 'signOut', '', 'plain sidebar-signout')}</div>`
-    : '';
+function memberHeaderCta(id) {
+  if (id === 'disputes') return btn(icon('plus', 15) + ' New request', 'openDisputeModal', '', 'primary');
+  if (id === 'wallet') return '<div id="wallet-header-actions" class="row"></div>';
+  return '';
+}
+function memberBodyHtml(id) {
+  return `${id === 'create' ? '' : pageHeader(pages[id][0], '', memberHeaderCta(id))}${pages[id][1](id)}`;
 }
 export function memberPage(id) {
   if (id === 'discover') return landing();
@@ -166,37 +155,27 @@ export function memberPage(id) {
 
   const group = groupFor(id);
   return `<div class="member-page page-${id}">
-    <header class="page-heading" data-group="${group.key}"><strong>${group.title}</strong><nav aria-label="${group.title}">${navLinksHtml(group, id)}</nav>${sidebarFooterHtml(group)}</header>
+    ${memberSubnavHtml(group, id)}
     <div class="member-body stack">${memberBodyHtml(id)}</div>
   </div>`;
 }
 export function patchMemberPage(id) {
   const shell = $('#main > .member-page');
   if (!shell) return false;
-  const heading = shell.querySelector(':scope > .page-heading');
+  const subnav = shell.querySelector(':scope > .member-subnav');
   const body = shell.querySelector(':scope > .member-body');
-  if (!heading || !body) return false;
+  if (!subnav || !body) return false;
 
   const group = groupFor(id);
   shell.className = `member-page page-${id}`;
-  if (heading.dataset.group === group.key) {
+  if (subnav.dataset.group === group.key) {
     const targetHash = '#/member/' + id;
-    for (const a of $$('nav a', heading)) {
+    for (const a of $$('nav a', subnav)) {
       if (a.getAttribute('href') === targetHash) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     }
   } else {
-    heading.dataset.group = group.key;
-    const titleEl = heading.querySelector(':scope > strong');
-    if (titleEl) titleEl.textContent = group.title;
-    const nav = heading.querySelector(':scope > nav');
-    if (nav) {
-      nav.setAttribute('aria-label', group.title);
-      nav.innerHTML = navLinksHtml(group, id);
-    }
-    heading.querySelector(':scope > .sidebar-footer')?.remove();
-    const footer = sidebarFooterHtml(group);
-    if (footer) heading.insertAdjacentHTML('beforeend', footer);
+    subnav.outerHTML = memberSubnavHtml(group, id);
   }
   body.classList.remove('cc-enter');
   body.innerHTML = memberBodyHtml(id);
@@ -242,15 +221,19 @@ function schedule(id) {
     : link(hosting ? 'create' : 'discover', hosting ? 'Create event' : 'Explore events', false, 'new-event');
   if (hosting)
     return `<div class="host-desk">
-    ${`<section class="panel"><h3>Paid Host verification</h3><div id="host-verification" role="status"><div class="cc-skel-stack"><span class="cc-skel" style="width:68%;height:18px"></span><span class="cc-skel" style="width:142px;height:40px;border-radius:12px"></span></div></div></section>`}
-    <section class="panel"><h3>Drafts on this device</h3><div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div></section>
-    ${'<section class="panel"><h3>Hosted events</h3><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>'}
+    <div class="host-top-grid">
+      <section class="panel"><h2>Paid Host verification</h2><div id="host-verification" role="status"><div class="cc-skel-stack"><span class="cc-skel" style="width:68%;height:18px"></span><span class="cc-skel" style="width:142px;height:40px;border-radius:12px"></span></div></div></section>
+      <section class="panel"><h2>Drafts on this device</h2><div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div></section>
+    </div>
+    <section class="panel"><h2>Hosted events</h2><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>
     </div>`;
   const period = date || month.getFullYear() + '-' + String(month.getMonth() + 1).padStart(2, '0');
-  return `<div class="agenda"><section class="calendar">${monthView()}<small class="date-key"><b></b> Public event count</small></section>
-  <div class="plans"><div class="between"><h2 id="dateTitle">${day ? new Date(month.getFullYear(), month.getMonth(), day || 1).toLocaleDateString('en-US', { month: 'long', day: day ? 'numeric' : undefined, year: 'numeric' }) : 'My tickets'}</h2>${btn('Today', 'today')}</div>
+  return `<div class="agenda agenda-workspace">
+  <div class="plans panel"><div class="between"><h2 id="dateTitle">${day ? new Date(month.getFullYear(), month.getMonth(), day || 1).toLocaleDateString('en-US', { month: 'long', day: day ? 'numeric' : undefined, year: 'numeric' }) : 'Scheduled passes'}</h2></div>
   ${`<div id="my-tickets" role="status" data-date="${period}">${cachedTicketsHtml(period)}</div>`}
-  ${calendarPicks(period)}</div></div>`;
+  ${calendarPicks(period)}</div>
+  <section class="calendar panel">${monthView()}<div class="cal-foot"><small class="date-key"><b></b> Public event count</small>${btn('Today', 'today', '', 'plain cal-today')}</div></section>
+  </div>`;
 }
 function redrawCalendar() {
   const id = location.hash.split('/').pop();

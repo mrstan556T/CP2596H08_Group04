@@ -35,7 +35,7 @@ export const verify = () =>
   );
 const destinations = {
   MEMBER: 'member/discover',
-  MODERATOR: 'moderator/event-queue',
+  MODERATOR: 'moderator/stats',
   ADMIN: 'admin/overview',
   MANAGEMENT: 'admin/overview',
 };

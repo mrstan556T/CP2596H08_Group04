@@ -5,22 +5,22 @@ import { gameStudio } from './minigames.js';
 import { dashboard } from './charts.js';
 export const routes = {
   moderator: {
+    stats: ['Overview', 'layout-dashboard', () => dashboard(false)],
     'event-queue': ['Event review', 'calendar-check', admin.queue],
-    categories: ['Event categories', 'tags', categoryAdmin],
-    attendance: ['Attendance review', 'clipboard-check', admin.attendance],
     cases: ['Disputes', 'scale', admin.cases],
-    milestones: ['Milestones', 'medal', admin.milestones],
+    attendance: ['Attendance review', 'clipboard-check', admin.attendance],
+    categories: ['Event categories', 'tags', categoryAdmin],
     inventory: ['Offers', 'tickets', admin.inventory],
+    milestones: ['Milestones', 'medal', admin.milestones],
     games: ['Game studio', 'dices', gameStudio],
-    stats: ['Analytics', 'chart-column', () => dashboard(false)],
   },
   admin: {
     overview: ['Overview', 'layout-dashboard', () => dashboard(true)],
-    referrals: ['Referred cases', 'inbox', admin.referrals],
-    refunds: ['Refund queue', 'receipt', admin.refunds],
-    policies: ['Platform policies', 'sliders-horizontal', admin.policies],
     accounts: ['Accounts', 'users', admin.accounts],
     settlements: ['Settlements', 'landmark', admin.settle],
+    referrals: ['Referred cases', 'inbox', admin.referrals],
+    refunds: ['Refund queue', 'receipt', admin.refunds],
+    policies: ['Policies', 'sliders-horizontal', admin.policies],
     audit: ['Audit log', 'history', admin.audit],
   },
 };
@@ -32,18 +32,22 @@ import { actions, btn, ib, $, $$ } from './ui.js';
 
 const sections = {
   moderator: [
-    ['Review', ['event-queue', 'categories', 'attendance', 'cases']],
-
-    ['Rewards', ['milestones', 'inventory', 'games']],
-    ['Insights', ['stats']],
+    ['Moderation', ['stats', 'event-queue', 'cases', 'attendance']],
+    ['Catalog & Rewards', ['categories', 'inventory', 'milestones', 'games']],
   ],
   admin: [
     ['Platform', ['overview', 'accounts', 'settlements']],
     ['Claims', ['referrals', 'refunds']],
-
     ['Configuration', ['policies', 'audit']],
   ],
 };
+function headerCta(section, page) {
+  if (section === 'moderator' && page === 'categories') return btn(icon('plus', 16) + ' Add category', 'editCategory', '', 'primary');
+  if (section === 'moderator' && page === 'inventory') return btn(icon('plus', 16) + ' Create offer', 'template', '', 'primary');
+  if (section === 'admin' && page === 'accounts') return btn(icon('user-plus', 16) + ' Invite moderator', 'addMod', '', 'primary');
+  if (section === 'admin' && page === 'refunds') return btn(icon('wallet', 16) + ' Fund reserve', 'fundReserve', '', 'primary');
+  return '';
+}
 const descriptions = {
   'event-queue': 'Review submissions and send feedback to organizers.',
   categories: 'Manage the filters people use to discover events.',
@@ -78,11 +82,10 @@ export function workspace(section, page) {
   return `<div class="workspace" data-section="${section}">
     <aside id="staff-nav">
       <div class="rail-brand"><a href="#/" aria-label="Concordia home"><span class="mark"></span><strong>Concordia</strong></a>${ib('panel-left-close', 'Toggle sidebar', 'rail')}${ib('x', 'Close navigation', 'menu', '', 'mobile')}</div>
-      <div class="identity">${icon(section === 'admin' ? 'shield-check' : 'scan-eye', 22)}<span>${labels[section]}</span></div>
       <nav aria-label="${labels[section]}">${links}</nav>
-      <a class="exit-rail" href="#/" aria-label="Explore events" title="Explore events">${icon('arrow-up-right', 19)}<span>Explore events</span></a>
+      <div class="rail-footer"><a class="exit-rail" href="#/" aria-label="Explore public site" title="Explore public site">${icon('compass', 17)}<span>Explore public site</span>${icon('arrow-up-right', 14)}</a></div>
     </aside>
-    <section class="content stack">${pageHeader(title, descriptions[page])}${render()}</section></div>`;
+    <section class="content stack">${pageHeader(title, descriptions[page], headerCta(section, page))}${render()}</section></div>`;
 }
 export function patchWorkspace(section, page) {
   const shell = $(`#main > .workspace[data-section="${section}"]`);
@@ -101,7 +104,7 @@ export function patchWorkspace(section, page) {
     else a.removeAttribute('aria-current');
   }
   content.classList.remove('cc-enter');
-  content.innerHTML = `${pageHeader(title, descriptions[page])}${render()}`;
+  content.innerHTML = `${pageHeader(title, descriptions[page], headerCta(section, page))}${render()}`;
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
     void content.offsetWidth;
     content.classList.add('cc-enter');

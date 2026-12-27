@@ -80,6 +80,10 @@ if ($pools -notcontains $pool) {
 $storeKey = "resources.jdbc-connection-pool.$pool.property.trustStore"
 $storePath = $trustStore.Replace('\','/')
 Invoke-ConcordiaAdmin set "$storeKey=$storePath" | Out-Null
+Invoke-ConcordiaAdmin set "resources.jdbc-connection-pool.$pool.connection-validation-method=auto-commit" | Out-Null
+Invoke-ConcordiaAdmin set "resources.jdbc-connection-pool.$pool.is-connection-validation-required=true" `
+    "resources.jdbc-connection-pool.$pool.fail-all-connections=true" `
+    "resources.jdbc-connection-pool.$pool.validate-atmost-once-period-in-seconds=30" | Out-Null
 if ($resources -notcontains $resource) {
     Invoke-ConcordiaAdmin create-jdbc-resource --connectionpoolid $pool $resource
 }

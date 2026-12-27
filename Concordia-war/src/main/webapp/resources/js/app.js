@@ -136,7 +136,7 @@ function render(event) {
       member || home || detail
         ? memberBar(home ? 'home' : id, !signedIn())
         : ib('menu', 'Open navigation', 'menu', '', 'mobile') +
-          `<div class="staff-bar-title"><span class="staff-name">${section === 'admin' ? 'Platform Management' : 'Moderator'}</span><span class="staff-crumb"></span></div>
+          `<div class="staff-bar-title"><span class="staff-role-pill" data-role="${section}">${section === 'admin' ? 'Platform Management' : 'Moderator'}</span><span class="staff-crumb-sep">/</span><span class="staff-crumb"></span></div>
           <div class="tools">${accountControl('staff-signout')}</div>`;
     mountShortcut();
     if (signedIn()) {

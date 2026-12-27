@@ -33,7 +33,7 @@ function renderRewards(root, r) {
   const offers = r.offers.filter(
     (o) => o.id && units(o.cost) && o.stock >= 0 && (!o.expiresAt || Date.parse(o.expiresAt) > Date.now()),
   );
-  root.innerHTML = `<div class="reward-summary"><h3><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</h3><a href="#/member/games">Earn more ${icon('arrow-right', 16)}</a></div>
+  root.innerHTML = `<div class="reward-summary"><h2><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</h2><a href="#/member/games">Earn more ${icon('arrow-right', 16)}</a></div>
  <div class="offer-board">${
    offers
      .map(
@@ -51,6 +51,7 @@ function renderRewards(root, r) {
     .forEach((b) => (b.onclick = () => redeem(offers[b.dataset.id], r.balance)));
   const list = $('#voucher-list');
 
+  const tone = (s) => (s === 'UNUSED' ? 'ok' : s === 'ON_HOLD' ? 'warn' : 'neutral');
   const show = () => {
     list.innerHTML = table(
       ['Code', 'Offer', 'Status'],
@@ -60,7 +61,11 @@ function renderRewards(root, r) {
             !+$('#voucher-filter select').value ||
             v.status === ['', 'UNUSED', 'ON_HOLD', 'USED', 'EXPIRED'][+$('#voucher-filter select').value],
         )
-        .map((v) => [esc(v.code), esc(v.name), esc(v.status).replaceAll('_', ' ')]),
+        .map((v) => [
+          esc(v.code),
+          esc(v.name),
+          `<span class="status-badge" data-tone="${tone(v.status)}">${esc(v.status).replaceAll('_', ' ')}</span>`,
+        ]),
     );
   };
   changes.voucherStatus = show;
@@ -368,7 +373,10 @@ function applyAchievements(root, rows) {
         note.textContent =
           r.rewardCoins + ' coins' + (units(r.bonus) ? ' · +' + r.bonus + ' daily game bonus' : '');
       }
-      $('span', item).textContent = r.count + ' / ' + r.target + (r.earned ? ' · Earned' : '');
+      const unlocked = r.earned || r.count >= r.target;
+      $('span', item).innerHTML = unlocked
+        ? `${r.count} / ${r.target} events <em class="status-badge" data-tone="ok">Unlocked</em>`
+        : `${r.count} / ${r.target} events`;
     } else {
       $('span', item).textContent = 'Not active yet';
     }

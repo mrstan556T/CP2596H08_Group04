@@ -1,6 +1,6 @@
 import { request } from './gateway.js';
 import { getCachedProfile, peekProfile } from './home-sections.js';
-import { $, actions, forms, btn, form, esc, field, modal, panel, toggle, area, toast, empty, paint } from './ui.js';
+import { $, actions, forms, btn, form, esc, field, modal, panel, toggle, area, toast, empty, paint, segTabs, icon } from './ui.js';
 import { password, signedIn, localScope } from './auth.js';
 import { usd } from './rules.js';
 import { ledger } from './tickets.js';
@@ -18,41 +18,65 @@ document.addEventListener('ledgerchange', () => {
   walletCache = null;
 });
 
+function syncWalletHeader(w) {
+  const slot = $('#wallet-header-actions');
+  if (!slot) return;
+  slot.innerHTML =
+    (w.depositEligible ? btn(icon('plus', 15) + ' Top up', 'fund', '', 'primary') : '') +
+    (w.settledCents > 0 && w.withdrawalEligible === true ? btn(icon('arrow-up-right', 15) + ' Withdraw', 'cashOut', '', 'outline') : '');
+  paint();
+  wireBalanceButtons(slot, w);
+}
+
 function renderBalancesMarkup(w) {
   return (
-    [
-      ['Available', w.availableCents],
-      ['Held in escrow', w.escrowCents],
-      ['Pending payouts', w.pendingCents],
-    ]
-      .map(([k, v]) => `<div class="between">${k}<strong>${usd(v)}</strong></div>`)
-      .join('') +
-    `<p>Available includes ${usd(w.topUpCents)} in top-ups and ${usd(w.settledCents)} in settled earnings.</p>` +
-    '<div class="row">' +
-    (w.depositEligible ? btn('Top up', 'fund') : '') +
-    (w.settledCents > 0 && w.withdrawalEligible === true ? btn('Withdraw earnings', 'cashOut') : '') +
-    '</div>' +
-    esc(w.holdReason)
+    `<div class="wallet-kpis">
+      <div class="wallet-kpi highlight">
+        <small>Available</small>
+        <strong>${usd(w.availableCents)}</strong>
+        <span>Top-ups ${usd(w.topUpCents)} · Settled ${usd(w.settledCents)}</span>
+      </div>
+      <div class="wallet-kpi">
+        <small>Escrow</small>
+        <strong>${usd(w.escrowCents)}</strong>
+      </div>
+      <div class="wallet-kpi">
+        <small>Pending payouts</small>
+        <strong>${usd(w.pendingCents)}</strong>
+      </div>
+    </div>` +
+    (w.holdReason ? `<p class="wallet-policy-note">${esc(w.holdReason)}</p>` : '')
   );
+}
+
+function noticeTarget(n) {
+  const txt = `${n.title || ''} ${n.message || ''}`.toLowerCase();
+  if (/support case|appeal|dispute|ruled|refund/.test(txt)) return ['View case', '#/member/disputes', 'life-buoy'];
+  if (/registration request|attendee|guest/.test(txt)) return ['Attendees', '#/member/attendees', 'users'];
+  if (/ticket|qr pass|confirmed/.test(txt)) return ['Ticket', '#/member/tickets', 'ticket'];
+  if (n.eventId) return ['View', '#/events/' + encodeURIComponent(n.eventId), 'calendar'];
+  return null;
 }
 
 function renderInboxMarkup(rows) {
-  return (
-    rows
-      .filter((n) => n.type !== 'PAYMENT' || n.isBuyer === true)
-      .map(
-        (n) =>
-          `<article class="stack"><strong>${esc(n.title)}</strong><p>${esc(n.message)}</p>${n.eventId ? '<a href="#/events/' + encodeURIComponent(n.eventId) + '">Event details</a>' : ''}${n.invitationId && n.status === 'PENDING' ? btn('Accept invitation', 'invitation', n.invitationId) + btn('Decline', 'declineInvite', n.invitationId) : ''}</article>`,
-      )
-      .join('') || empty('No notifications yet', 'Your event updates and invitations will appear here.', 'bell')
-  );
+  const visible = rows.filter((n) => n.type !== 'PAYMENT' || n.isBuyer === true);
+  if (!visible.length)
+    return empty('No notifications yet', 'Your event updates and invitations will appear here.', 'bell');
+  return `<div class="inbox-feed">${visible
+    .map((n) => {
+      const target = noticeTarget(n);
+      const sym = n.invitationId ? 'user-plus' : target?.[2] || 'bell';
+      return `<article class="inbox-row">
+        <span class="inbox-icon" data-kind="${n.invitationId ? 'invite' : 'notice'}">${icon(sym, 16)}</span>
+        <div class="inbox-body"><strong>${esc(n.title)}</strong><p>${esc(n.message)}</p></div>
+        <div class="inbox-actions">${target ? `<a class="viz-jump-btn" href="${target[1]}">${target[0]} ${icon('arrow-right', 14)}</a>` : ''}${n.invitationId && n.status === 'PENDING' ? btn('Accept', 'invitation', n.invitationId, 'primary') + btn('Decline', 'declineInvite', n.invitationId, 'outline') : ''}</div>
+      </article>`;
+    })
+    .join('')}</div>`;
 }
 
 export const notices = () =>
-  panel(
-    'Inbox',
-    `<div id="inbox" class="stack" role="status">${inboxCache ? renderInboxMarkup(inboxCache) : '<div class="cc-skel-card" aria-label="Loading notifications"></div>'}</div>`,
-  );
+  `<section class="panel"><div id="inbox" class="stack" role="status">${inboxCache ? renderInboxMarkup(inboxCache) : '<div class="cc-skel-card" aria-label="Loading notifications"></div>'}</div></section>`;
 const alerts = [
   ['Day before', 'day'],
   ['One hour before', 'hour'],
@@ -60,49 +84,41 @@ const alerts = [
   ['Registration reopens', 'reopen'],
 ];
 export const settings = () =>
-  panel(
-    'Optional reminders',
-    form(
-      'alerts',
-      alerts.map(([label, key]) => toggle(label, key)).join('') +
-        '<p>Schedule changes still reach buyers and holders. Only buyers receive payment updates. Reminders never reserve seats.</p>',
-      'Save preferences',
-    ),
-  ) +
-  (panel(
-    'Change email or phone',
-    form(
-      'contact',
-      password('Current password', 'currentPassword') +
-        field('New email', 'email', '', 'email', '') +
-        field('New phone', 'phone', '', 'tel', ''),
-      'Verify change',
-    ),
-  ) +
-    panel(
-      'Change password',
-      form(
-        'password',
-        password('Current password', 'currentPassword') +
-          password('New password', 'newPassword') +
-          password('Confirm new password', 'confirmPassword'),
-        'Send verification code',
-      ),
-    ) +
-    panel(
-      'Close account',
-      '<p>Active tickets, hosted events, unpaid balances and unresolved cases must be resolved before closure.</p>' +
-        btn('Check eligibility', 'closure'),
-    ));
+  segTabs('member-settings', ['Reminders', 'Contact', 'Password', 'Close account']) +
+  `<div data-tab-panel="member-settings" data-tab-index="0">` +
+  `<section class="panel">${form(
+    'alerts',
+    alerts.map(([label, key]) => toggle(label, key)).join('') +
+      '<p>Essential ticket and payment alerts always stay on.</p>',
+    'Save',
+  )}</section>` +
+  `</div><div data-tab-panel="member-settings" data-tab-index="1" hidden>` +
+  `<section class="panel settings-card">${form(
+    'contact',
+    '<input type="text" name="usernameHint" autocomplete="username" hidden aria-hidden="true" tabindex="-1">' +
+      password('Current password', 'currentPassword', 'autocomplete="current-password"') +
+      field('New email', 'email', '', 'email', 'autocomplete="email"') +
+      field('New phone', 'phone', '', 'tel', 'autocomplete="tel"'),
+    'Verify change',
+  )}</section>` +
+  `</div><div data-tab-panel="member-settings" data-tab-index="2" hidden>` +
+  `<section class="panel settings-card">${form(
+    'password',
+    '<input type="text" name="usernameHint" autocomplete="username" hidden aria-hidden="true" tabindex="-1">' +
+      password('Current password', 'currentPassword', 'autocomplete="current-password"') +
+      password('New password', 'newPassword', 'autocomplete="new-password"') +
+      password('Confirm new password', 'confirmPassword', 'autocomplete="new-password"'),
+    'Send code',
+  )}</section>` +
+  `</div><div data-tab-panel="member-settings" data-tab-index="3" hidden>` +
+  `<section class="panel danger-zone settings-card"><p>Resolve active tickets, hosted events, balances and open cases before closing your account.</p>${btn('Check eligibility', 'closure', '', 'danger-outline')}</section>` +
+  `</div>`;
 export const walletPage = () =>
-  panel(
-    'Simulated USD',
-    `<div class="stack" id="balances" role="status">${
-      walletCache
-        ? renderBalancesMarkup(walletCache)
-        : '<div class="cc-skel-stack"><span class="cc-skel" style="height:56px;border-radius:14px"></span><span class="cc-skel" style="height:56px;border-radius:14px"></span><span class="cc-skel" style="height:56px;border-radius:14px"></span><span class="cc-skel" style="width:60%;height:18px"></span><span class="cc-skel" style="width:110px;height:44px;border-radius:12px"></span></div>'
-    }</div><p>Spend top-ups first. Only settled, unspent earnings can be withdrawn. Pending payouts are not paid.</p>`,
-  ) + ledger();
+  `<div id="balances" class="wallet-overview" role="status">${
+    walletCache
+      ? renderBalancesMarkup(walletCache)
+      : '<div class="wallet-kpis"><span class="cc-skel" style="height:112px;border-radius:16px"></span><span class="cc-skel" style="height:112px;border-radius:16px"></span><span class="cc-skel" style="height:112px;border-radius:16px"></span></div>'
+  }</div>` + ledger();
 
 function wireBalanceButtons(box, w) {
   box.querySelectorAll('button').forEach(
@@ -133,8 +149,8 @@ async function loadBalances(force = false) {
   if (!box) return;
   const cached = !force && walletCache;
   if (cached) {
-    if (!box.querySelector('.between')) box.innerHTML = renderBalancesMarkup(cached);
-    wireBalanceButtons(box, cached);
+    if (!box.querySelector('.wallet-kpis')) box.innerHTML = renderBalancesMarkup(cached);
+    syncWalletHeader(cached);
   }
   try {
     const w = await request('wallet.summary', {});
@@ -143,10 +159,11 @@ async function loadBalances(force = false) {
     walletCache = w;
     if (changed) {
       box.innerHTML = renderBalancesMarkup(w);
-      wireBalanceButtons(box, w);
     }
+    syncWalletHeader(w);
   } catch {
-    if (!cached && box.isConnected) box.innerHTML = 'Balances unavailable. ' + btn('Retry', 'balances');
+    if (!cached && box.isConnected)
+      box.innerHTML = `<div class="cc-error-box"><span>Balances unavailable.</span>${btn('Retry', 'balances', '', 'outline')}</div>`;
   }
 }
 actions.balances = () => loadBalances(true);

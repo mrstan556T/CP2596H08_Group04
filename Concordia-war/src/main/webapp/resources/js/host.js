@@ -32,7 +32,7 @@ export function creator() {
   const controls =
     btn(icon('eye') + ' Preview', 'previewDraft') +
     btn(icon('image-down') + ' Export poster', 'posterStudio');
-  return `${pageHeader('Create event', 'Step 1 of 2 · Complete the details, then review before submitting.', controls)}
+  return `${pageHeader('Create event', '', controls)}
  <form method="post" class="composer" data-form="event">
  <div class="cover-tools">
  <div class="draft-art">${img(2)}<small>CONCORDIA</small><strong id="printTitle">Event name</strong><span id="printDate"></span></div>
@@ -61,7 +61,7 @@ export function creator() {
  <div class="admission-options">${toggle('Open a waitlist when full', 'waitlistEnabled')}${toggle('Require organizer approval', 'requiresApproval')}</div>
  <div class="grid" id="paid" hidden><p id="paid-status">Paid hosts must be verified by Management before submission.</p>${field('Ticket price (simulated USD)', 'ticketPrice', '', 'number', 'disabled required min="0.01" step="0.01"')}${select('Platform fee voucher', 'userVoucherId', ['None'], 0, 'disabled')}</div>
  </fieldset>${area('Ticket and refund terms', 'terms', '', 'maxlength="1500"')}
- ${btn('Save draft', 'saveDraft')}<button type="submit" class="primary">Review event ${icon('arrow-up-right')}</button><p class="feedback" role="status"></p></div> </form>`;
+ <div class="form-actions-row">${btn('Save draft', 'saveDraft', '', 'outline')}<button type="submit" class="primary">Review event ${icon('arrow-right', 16)}</button></div><p class="feedback" role="status"></p></div> </form>`;
 }
 const draft = () => $('[data-form=event]').elements;
 function setCover(src) {
