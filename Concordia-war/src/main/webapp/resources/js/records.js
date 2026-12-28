@@ -111,8 +111,13 @@ async function refresh(root) {
       rows.forEach((r, i) => {
         const text = summary(key, r);
         const parts = text.split(' · ');
+        const truncated = parts.length > 2 || text.length > 64;
         const shortText = parts.length > 2 ? parts.slice(0, 2).join(' · ') + '…' : text;
-        cells[i].push(`<span class="cell-compact" title="${esc(text)}">${esc(shortText)}</span>`);
+        cells[i].push(
+          truncated
+            ? `<div class="cell-expand-wrap"><span class="cell-compact" title="${esc(text)}">${esc(shortText)}</span><button type="button" class="cell-expand-btn" data-do="inspectText" data-title="Reconciliation details" data-full="${esc(text)}">Details</button></div>`
+            : `<span class="cell-compact">${esc(text)}</span>`,
+        );
       });
     }
     if (key === 'report') {
@@ -474,6 +479,10 @@ function formatTableCell(colName, formatted, ci, viewKey = '') {
     if (viewKey === 'offers' && /cost/i.test(col)) display = `${trimmed} coins`;
     if (viewKey === 'offers' && /budget/i.test(col) && !trimmed.startsWith('$')) display = `$${trimmed}`;
     return `<span class="${cls}">${esc(display)}</span>`;
+  }
+  if (trimmed.length > 72 && !/email/i.test(col)) {
+    const shortVal = trimmed.slice(0, 68).trimEnd() + '…';
+    return `<div class="cell-expand-wrap"><span>${esc(shortVal)}</span><button type="button" class="cell-expand-btn" data-do="inspectText" data-title="${esc(col || 'Details')}" data-full="${esc(trimmed)}">Details</button></div>`;
   }
   return esc(raw);
 }

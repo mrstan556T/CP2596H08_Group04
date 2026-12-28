@@ -4433,6 +4433,37 @@ body.staff[data-page='policies'] .content > [data-tab-panel] {
 .cell-compact {
   max-width: 340px !important;
 }
+.cell-expand-wrap {
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 360px;
+}
+.cell-expand-btn {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  color: #234ec6 !important;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cell-expand-btn:hover {
+  text-decoration: underline;
+}
+.full-text-body {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #0f172a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 /* 3. Clean 2-column modal forms & review metadata grids */
 .form-grid-2 {
   display: grid;

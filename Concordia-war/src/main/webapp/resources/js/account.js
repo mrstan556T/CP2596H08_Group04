@@ -84,7 +84,7 @@ const alerts = [
   ['Registration reopens', 'reopen'],
 ];
 export const settings = () =>
-  segTabs('member-settings', ['Reminders', 'Contact', 'Password', 'Close account']) +
+  segTabs('member-settings', ['Reminders', 'Phone', 'Password', 'Close account']) +
   `<div data-tab-panel="member-settings" data-tab-index="0">` +
   `<section class="panel">${form(
     'alerts',
@@ -97,9 +97,8 @@ export const settings = () =>
     'contact',
     '<input type="text" name="usernameHint" autocomplete="username" hidden aria-hidden="true" tabindex="-1">' +
       password('Current password', 'currentPassword', 'autocomplete="current-password"') +
-      field('New email', 'email', '', 'email', 'autocomplete="email"') +
-      field('New phone', 'phone', '', 'tel', 'autocomplete="tel"'),
-    'Verify change',
+      field('New phone', 'phone', '', 'tel', 'required autocomplete="tel"'),
+    'Update phone',
   )}</section>` +
   `</div><div data-tab-panel="member-settings" data-tab-index="2" hidden>` +
   `<section class="panel settings-card">${form(
@@ -230,11 +229,11 @@ bind('funds', async (f, data) => {
   toast(r.status === 'POSTED' ? 'Top-up posted.' : 'Pending reconciliation. Do not retry.');
 });
 bind('contact', async (f, data) => {
-  if (!data.email && !data.phone) {
-    $('.feedback', f).textContent = 'Enter a new email or phone number.';
+  if (!data.phone?.trim()) {
+    $('.feedback', f).textContent = 'Enter a new phone number.';
     return;
   }
-  otp(await request('profile.contactChallenge', data), 'profile.contactConfirm');
+  otp(await request('profile.contactChallenge', { currentPassword: data.currentPassword, phone: data.phone.trim() }), 'profile.contactConfirm');
 });
 actions.closure = async () => {
   try {

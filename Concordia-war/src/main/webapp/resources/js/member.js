@@ -34,11 +34,12 @@ function profileSummaryContent(p) {
   }[hostState] || hostState.replaceAll('_', ' ');
   const hostTone =
     hostState === 'VERIFIED' ? 'ok' : hostState === 'PENDING' ? 'info' : ['REVOKED', 'REJECTED'].includes(hostState) ? 'danger' : 'neutral';
+  const emailText = p.email || 'Not set';
   return `<dl class="settings-kv">
-    <div><dt>Email</dt><dd><span>${esc(p.email || 'Not set')}</span><a class="kv-link" href="#/member/settings">Change</a></dd></div>
+    <div><dt>Email</dt><dd><span title="${esc(emailText)}">${esc(emailText)}</span>${p.email ? `<button type="button" class="cell-expand-btn" data-do="inspectText" data-title="Email address" data-full="${esc(p.email)}" aria-label="View full email">View</button>` : ''}</dd></div>
     <div><dt>Phone</dt><dd><span>${esc(p.phone || 'Not set')}</span><a class="kv-link" href="#/member/settings">Update</a></dd></div>
     <div><dt>Status</dt><dd><span class="status-badge" data-tone="${status === 'ACTIVE' ? 'ok' : 'warn'}">${esc(status.replaceAll('_', ' '))}</span></dd></div>
-    <div><dt>Host</dt><dd><span class="status-badge" data-tone="${hostTone}">${esc(hostLabel)}</span><a class="kv-link" href="#/member/events">Host Studio</a></dd></div>
+    <div><dt>Host</dt><dd><span class="status-badge" data-tone="${hostTone}">${esc(hostLabel)}</span></dd></div>
   </dl>`;
 }
 

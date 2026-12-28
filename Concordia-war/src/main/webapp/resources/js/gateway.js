@@ -7,7 +7,7 @@ async function encode(data) {
   for (const [key, value] of data) {
     if (typeof value === 'string') result[key] = value;
     else if (value.size) {
-      if (value.size > 3 * 1024 * 1024) throw Error('Images must be under 3 MB.');
+      if (value.size > 10 * 1024 * 1024) throw Error('Images must be under 10 MB.');
       result[key] = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result);

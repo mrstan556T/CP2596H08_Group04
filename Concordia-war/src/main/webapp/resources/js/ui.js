@@ -86,6 +86,32 @@ export const topModal = () => $$('dialog[open]:not(.talk-panel)').at(-1);
 export const topDialog = () => $$('dialog[open]').at(-1);
 export const close = (_, b) => (b?.closest?.('dialog[open]') || topModal() || topDialog())?.close();
 actions.close = close;
+actions.inspectText = (_, b) => {
+  if (!b) return;
+  const full = b.dataset.full || '';
+  const d = modal(
+    b.dataset.title || 'Full details',
+    `<p class="full-text-body">${esc(full)}</p><div class="row">${btn(icon('copy', 14) + ' Copy', 'copyInspectText', '', 'outline')}</div>`,
+  );
+  const cp = $('[data-do=copyInspectText]', d);
+  if (cp) {
+    cp.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(full);
+        toast('Copied.');
+      } catch {
+        toast('Select the text to copy.');
+      }
+    };
+  }
+};
+export const expandableText = (text, title = 'Details', max = 56) => {
+  const raw = String(text ?? '').trim();
+  if (!raw) return '—';
+  if (raw.length <= max) return esc(raw);
+  const shortVal = raw.slice(0, max - 2).trimEnd() + '…';
+  return `<div class="cell-expand-wrap"><span>${esc(shortVal)}</span><button type="button" class="cell-expand-btn" data-do="inspectText" data-title="${esc(title)}" data-full="${esc(raw)}">Details</button></div>`;
+};
 export const segTabs = (groupId, labels, activeIndex = 0) =>
   `<div class="seg-tabs" role="tablist" data-tab-group="${esc(groupId)}">${labels
     .map(

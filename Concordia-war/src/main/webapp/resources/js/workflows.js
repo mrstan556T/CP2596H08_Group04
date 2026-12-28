@@ -24,8 +24,8 @@ function bind(key, op, submit, payload = (f) => new FormData(f)) {
       output.textContent = '';
       if (result?.status === 'SIGN_IN_REQUIRED') return actions.auth('login');
       submit(result, f);
-    } catch {
-      output.textContent = 'Unable to confirm the request. Check your records before retrying.';
+    } catch (err) {
+      output.textContent = err?.reason || err?.message || 'Unable to confirm the request. Check your records before retrying.';
     } finally {
       button.disabled = false;
       delete button.dataset.busy;

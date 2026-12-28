@@ -2,7 +2,7 @@ import { canAppeal, changeRefund } from './rules.js';
 import { actions, modal, area as reason } from './ui.js';
 import { records } from './records.js';
 import { request } from './gateway.js';
-import { $, btn, forms, changes, esc, toast, paint, icon } from './ui.js';
+import { $, btn, forms, changes, esc, toast, paint, icon, expandableText } from './ui.js';
 import { empty, form, select, area, upload, panel, table } from './ui.js';
 export const tickets = () =>
   panel(
@@ -52,7 +52,7 @@ function renderRequestsTable(rows) {
         esc(r.title),
         esc(humanLabel(r.type)),
         `<span class="status-badge" data-tone="${CASE_TONES[st] || 'neutral'}">${esc(humanLabel(r.status))}</span>`,
-        esc(r.outcome || '—'),
+        expandableText(r.outcome, 'Case outcome', 52),
         canAppeal(r) ? `<div class="cell-actions">${btn('Appeal', 'appeal', r.id)}</div>` : esc(r.nextOwner || '—'),
       ];
     }),

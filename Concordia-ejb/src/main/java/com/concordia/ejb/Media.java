@@ -53,9 +53,7 @@ public final class Media {
     }
 
     static HttpRequest.Builder request(URI uri) {
-        return HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(20))
-                .header("x-ms-version", "2023-11-03");
+        return HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20));
     }
 
     private static HttpClient client() throws Exception {
@@ -72,14 +70,12 @@ public final class Media {
 
     static byte[] download(HttpRequest.Builder builder) throws Exception {
         var request = builder.GET().build();
-        try (var client = client()) {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (var stream = response.body()) {
-                Db.check(response.statusCode() == 200);
-                byte[] bytes = stream.readNBytes(10485761);
-                Db.check(bytes.length <= 10485760);
-                return bytes;
-            }
+        var response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var stream = response.body()) {
+            Db.check(response.statusCode() == 200);
+            byte[] bytes = stream.readNBytes(10485761);
+            Db.check(bytes.length <= 10485760);
+            return bytes;
         }
     }
 
