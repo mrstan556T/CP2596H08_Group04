@@ -35,17 +35,24 @@ public class QtApiServlet extends HttpServlet {
         return attempts.merge(client + ":" + limit, 1, Integer::sum) <= limit;
     }
 
+    private static boolean isJsonContentType(String contentType) {
+        if (contentType == null) return false;
+        String lower = contentType.trim().toLowerCase(java.util.Locale.ROOT);
+        return lower.equals("application/json") || lower.startsWith("application/json;");
+    }
+
     @Override
     protected void doPost(HttpServletRequest req, HttpServletResponse res) throws IOException {
         res.setContentType("application/json;charset=UTF-8");
         res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
         if (!"1".equals(req.getHeader("X-Concordia"))
-                || !"application/json".equalsIgnoreCase(req.getContentType())
+                || !isJsonContentType(req.getContentType())
                 || "cross-site".equals(req.getHeader("Sec-Fetch-Site"))) {
             res.sendError(403);
             return;
         }
-        if (req.getContentLengthLong() < 1 || req.getContentLengthLong() > 4800000) {
+        if (req.getContentLengthLong() < 1 || req.getContentLengthLong() > 15000000) {
             res.sendError(413);
             return;
         }

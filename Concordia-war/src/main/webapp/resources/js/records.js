@@ -1,8 +1,14 @@
 import { refundLimit, releasable, usd } from './rules.js';
 import { request } from './gateway.js';
-import { $, $$, esc, table, btn, area, modal, paint, toast, select } from './ui.js';
+import { $, $$, esc, table, btn, area, modal, paint, toast, select, icon, empty } from './ui.js';
+import { PALETTE, renderAreaChart, renderBarChart, renderDoughnutChart, renderGaugeChart } from './analytics-charts.js';
 
-export const records = (name, offline = '') => `<div data-records="${name}" role="status">Loading…</div>`;
+export const records = (name, offline = '') =>
+  `<div data-records="${name}" role="status"><div class="cc-skel-table" aria-label="Loading records"></div></div>`;
+const recordCache = new Map();
+document.addEventListener('sessionchange', () => recordCache.clear());
+document.addEventListener('ledgerchange', () => recordCache.clear());
+document.addEventListener('recordschange', () => recordCache.clear());
 const choices = {
   attendance: { VERIFY_ATTENDANCE: 'Verify attendance evidence', REQUEST_EVIDENCE: 'Request more evidence' },
   cases: { RECORD_VIOLATION: 'Record violation', VERIFY: 'Verify evidence', ESCALATE: 'Refer to Management' },
@@ -55,14 +61,15 @@ async function refresh(root) {
     root.textContent = 'Choose an end date on or after the start date.';
     return;
   }
-  if (key === 'report' && $('[name=hostedEvent]') && !params.eventId) {
-    root.textContent = 'Choose an event first.';
+  if (key === 'report' && $('[name=hostedEvent]') && !/^\d+$/.test(params.eventId || '')) {
+    root.textContent = 'Choose a hosted event above to view its report.';
     return;
   }
-  root.textContent = 'Loading…';
-  try {
-    const response = await request('records.list', { view: key, ...params }, controller.signal);
-    if (controller.signal.aborted || !root.isConnected) return;
+  const cacheable =
+    ['ledger', 'coins'].includes(key) || ['moderator', 'admin'].includes(params.zone);
+  const cacheKey = cacheable ? JSON.stringify({ key, ...params }) : null;
+  const cached = cacheKey ? recordCache.get(cacheKey) : null;
+  const paintResponse = (response) => {
     const { columns, rows, totals } = response;
     if (!Array.isArray(columns) || !columns.length || !Array.isArray(rows)) throw new Error();
     if (key === 'report' && document.body.dataset.zone === 'moderator' && response.scope !== 'AGGREGATE')
@@ -80,65 +87,98 @@ async function refresh(root) {
     const actionable = allowed.some((a) => a.length);
     const headers = columns.map(esc);
     if (batch) headers.push('Batch');
-    if (actionable) headers.push('');
+    if (actionable) headers.push('Action');
+    const formatCell = (v) => {
+      const s = String(v ?? '');
+      const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z$/.exec(s);
+      return m ? `${m[1]} ${m[2]} UTC` : s;
+    };
     const cells = rows.map((row, i) => {
       if (row.cells.length !== columns.length) throw new Error();
-      const values = row.cells.map(esc);
+      const values = row.cells.map((v, ci) => formatTableCell(columns[ci], formatCell(v), ci, key));
       if (batch) values.push(allowed[i].includes('RELEASE')
         ? `<input type="checkbox" data-release="${i}" aria-label="Release ticket ${esc(row.id)}">` : '');
-      if (actionable) values.push(allowed[i].length ? btn('Review', 'recordReview', i) : '');
+      if (actionable) {
+        const isPubOffer =
+          key === 'offers' &&
+          (row.status === 'PUBLISHED' || String(row.cells[4] || '').toUpperCase() === 'PUBLISHED');
+        values.push(allowed[i].length ? `<div class="cell-actions">${btn(isPubOffer ? 'Manage' : 'Review', 'recordReview', i)}</div>` : '');
+      }
       return values;
     });
     if (['refunds', 'escrow'].includes(key)) {
       headers.push('Reconciliation');
-      rows.forEach((r, i) => cells[i].push(esc(summary(key, r))));
+      rows.forEach((r, i) => {
+        const text = summary(key, r);
+        const parts = text.split(' · ');
+        const truncated = parts.length > 2 || text.length > 64;
+        const shortText = parts.length > 2 ? parts.slice(0, 2).join(' · ') + '…' : text;
+        cells[i].push(
+          truncated
+            ? `<div class="cell-expand-wrap"><span class="cell-compact" title="${esc(text)}">${esc(shortText)}</span><button type="button" class="cell-expand-btn" data-do="inspectText" data-title="Reconciliation details" data-full="${esc(text)}">Details</button></div>`
+            : `<span class="cell-compact">${esc(text)}</span>`,
+        );
+      });
     }
-    root.innerHTML =
-      (response.global ? '<p>All-time totals. Event filters apply to event reports only.</p>' : '') +
-      table(headers, cells);
-    if (batch) mountSettlement(root, rows);
-    if (key === 'report' && rows.length && params.zone === 'admin') reportChart(root, response);
-    if (key === 'report' && rows.length && params.zone !== 'member') {
-      const download = document.createElement('button');
-      download.textContent = 'Download report';
-      download.onclick = async () => {
-        if (download.disabled) return;
-        download.disabled = true;
-        try {
-          const grant = await request('reports.authorizeExport', { ...params, reportId: response.reportId });
-          if (
-            !grant?.auditId ||
-            !download.isConnected ||
-            (params.zone === 'moderator' && grant.scope !== 'AGGREGATE')
-          )
-            throw Error();
-        } catch {
-          toast('Export not authorized or audit unavailable.');
-          return;
-        } finally {
-          download.disabled = false;
-        }
-        const data = [columns, ...rows.map((r) => r.cells)]
-          .map((row) =>
-            row
-              .map(
-                (v) =>
-                  '"' +
-                  String(v ?? '')
-                    .replace(/^[\s]*[=+@-]/, "'$&")
-                    .replaceAll('"', '""') +
-                  '"',
+    if (key === 'report') {
+      root.innerHTML = buildReportView(response, params, headers, cells);
+      mountReportCanvas(root, response);
+      if (rows.length && params.zone !== 'member') {
+        const download = $('.export-csv-btn', root);
+        if (download) {
+          download.onclick = async () => {
+            if (download.disabled) return;
+            download.disabled = true;
+            download.dataset.busy = 'true';
+            try {
+              const grant = await request('reports.authorizeExport', { ...params, reportId: response.reportId });
+              if (
+                !grant?.auditId ||
+                !download.isConnected ||
+                (params.zone === 'moderator' && grant.scope !== 'AGGREGATE')
               )
-              .join(','),
-          )
-          .join('\n');
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([data], { type: 'text/csv' }));
-        a.download = 'report.csv';
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      };
-      root.append(download);
+                throw Error();
+            } catch {
+              toast('Export not authorized or audit unavailable.');
+              return;
+            } finally {
+              download.disabled = false;
+              delete download.dataset.busy;
+            }
+            const data = [columns, ...rows.map((r) => r.cells)]
+              .map((row) =>
+                row
+                  .map(
+                    (v) =>
+                      '"' +
+                      String(v ?? '')
+                        .replace(/^[\s]*[=+@-]/, "'$&")
+                        .replaceAll('"', '""') +
+                      '"',
+                  )
+                  .join(','),
+              )
+              .join('\n');
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(new Blob([data], { type: 'text/csv' }));
+            a.download = (response.reportId || 'report').toLowerCase().replace(/[^a-z0-9]+/g, '-') + '.csv';
+            a.click();
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+          };
+        }
+      }
+    } else {
+      root.innerHTML = table(headers, cells);
+      if (batch) mountSettlement(root, rows);
+      const bar = root.closest('.panel')?.querySelector('.table-toolbar');
+      if (bar) {
+        const q = bar.querySelector('[data-table-filter]');
+        if (q) q.dispatchEvent(new Event('input', { bubbles: true }));
+        else {
+          const counter = bar.querySelector('[data-row-count]');
+          if (counter) counter.textContent = rows.length ? `${rows.length} ${rows.length === 1 ? 'record' : 'records'}` : '';
+        }
+      }
     }
     if (totals && ['ledger', 'report'].includes(key))
       $$('.kpis h3').forEach((el, i) => {
@@ -146,79 +186,75 @@ async function refresh(root) {
         el.removeAttribute('aria-label');
       });
     $$('[data-do=recordReview]', root).forEach(
-      (b) => (b.onclick = () => review(root, rows[b.dataset.id], allowed[b.dataset.id])),
+      (b) => (b.onclick = () => review(root, rows[b.dataset.id], allowed[b.dataset.id], columns)),
     );
     paint();
-  } catch {
+  };
+  if (cached) {
+    try {
+      paintResponse(cached);
+    } catch {}
+  } else {
+    root.innerHTML = '<div class="cc-skel-table" aria-label="Loading records"></div>';
+  }
+  try {
+    const response = await request('records.list', { view: key, ...params }, controller.signal);
     if (controller.signal.aborted || !root.isConnected) return;
-    root.innerHTML = '<p>Records unavailable.</p>' + btn('Retry', 'recordRetry');
+    const changed = !cached || JSON.stringify(response) !== JSON.stringify(cached);
+    if (cacheKey) recordCache.set(cacheKey, response);
+    if (changed) paintResponse(response);
+  } catch {
+    if (cached || controller.signal.aborted || !root.isConnected) return;
+    root.innerHTML = `<div class="cc-error-box"><span>Records unavailable.</span>${btn('Retry', 'recordRetry', '', 'outline')}</div>`;
     $('button', root).onclick = () => refresh(root);
   }
 }
-function gameDetailsHtml(row) {
-  try {
-    const data = JSON.parse(row.details || '{}');
-    if (Array.isArray(data.segments))
-      return `<div class="game-preview-list stack">${data.segments
-        .map(
-          (s) =>
-            `<p><strong>${esc(s.label)}</strong> · ${esc(s.coinReward)} coins · ${esc((s.basisPoints / 100).toFixed(2))}%</p>`,
-        )
-        .join('')}</div>`;
-    if (Array.isArray(data.questions))
-      return `<div class="game-preview-list stack">${data.questions
-        .map((q, i) => {
-          const opts = Array.isArray(q.choices) ? q.choices : Array.isArray(q.options) ? q.options : null;
-          const meta = q.direction
-            ? ` · ${esc(q.direction)} (${esc(q.row)}, ${esc(q.column)})`
-            : '';
-          return `<section><strong>${i + 1}. ${esc(q.prompt)}</strong>${opts ? '<ol>' + opts.map((o) => '<li>' + esc(o) + '</li>').join('') + '</ol>' : ''}<p>Answer: ${esc(q.answer ?? q.correct)}${meta}</p></section>`;
-        })
-        .join('')}</div>`;
-  } catch {}
-  return `<p>${esc(row.details)}</p>`;
-}
-function review(root, row, allowed) {
+function review(root, row, allowed, columns = []) {
   const view = root.dataset.records;
-  const editableGame =
-    view === 'games' &&
-    row.status === 'DRAFT' &&
-    ['MILLIONAIRE', 'CROSSWORD'].includes(row.kind);
+  const modalTitles = {
+    cases: 'Review dispute',
+    attendance: 'Verify attendance',
+    offers: 'Manage offer',
+    milestones: 'Review milestone',
+    games: 'Review game version',
+    withdrawals: 'Review payout request',
+    refunds: 'Review refund',
+  };
+  const heading =
+    view === 'withdrawals'
+      ? `Request #${row.cells[0]} · ${row.cells[1]} · $${row.cells[3]}`
+      : row.cells[0];
+  const note =
+    view === 'withdrawals' && !row.details && row.cells[2]
+      ? `Destination: ${row.cells[2]}`
+      : row.details;
+  const fmtVal = (v) => {
+    const s = String(v ?? '');
+    const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z$/.exec(s);
+    return m ? `${m[1]} ${m[2]} UTC` : prettyLabel(s);
+  };
+  const fieldsHtml =
+    columns.length > 1
+      ? `<dl class="review-meta-grid">${columns
+          .slice(1)
+          .map((col, idx) => {
+            const val = row.cells[idx + 1];
+            if (val == null || val === '') return '';
+            return `<div><dt>${esc(col)}</dt><dd>${esc(fmtVal(val))}</dd></div>`;
+          })
+          .filter(Boolean)
+          .join('')}</dl>`
+      : '';
+  const meta = [note, summary(view, row), row.evidenceSummary]
+    .filter(Boolean)
+    .map((line) => `<p class="review-note">${esc(line)}</p>`)
+    .join('');
   const d = modal(
-    'Review record',
-    `<strong>${esc(row.cells[0])}${view === 'games' && row.cells[1] ? ' · ' + esc(row.cells[1]) : ''}</strong>${view === 'games' ? gameDetailsHtml(row) : '<p>' + esc(row.details) + '</p>'}<p>${esc(summary(view, row))}</p><p>${esc(row.evidenceSummary)}</p>${(row.history || []).map((h) => '<p>' + esc(h.reason) + '</p>').join('')}${editableGame ? '<button type="button" data-edit-game>Edit draft questions</button>' : ''}<form method="post" class="stack">
+    modalTitles[view] || 'Review record',
+    `<div class="review-summary"><div class="review-head"><h3>${esc(heading)}</h3></div>${fieldsHtml}${meta}${(row.history || []).map((h) => '<p class="review-note">' + esc(h.reason) + '</p>').join('')}</div><form method="post" class="stack">
  <label>Decision<select required name="decision"><option value="">Choose an action</option>${allowed.map((k) => `<option value="${k}">${view === 'refunds' && k === 'RECONCILE' && row.unknownOutcome ? 'Confirmed not posted · retry' : choices[view][k]}</option>`).join('')}</select></label>
  ${area('Reason', 'reason', '', 'required maxlength="300"')}<button class="primary" type="submit">Confirm decision</button><p class="feedback" role="status"></p></form>`,
   );
-  const editGameBtn = $('[data-edit-game]', d);
-  if (editGameBtn) {
-    editGameBtn.onclick = () => {
-      try {
-        const parsed = JSON.parse(row.details || '{}');
-        if (!Array.isArray(parsed.questions) || !parsed.questions.length) throw new Error();
-        d.close();
-        document.dispatchEvent(
-          new CustomEvent('editgamedraft', {
-            detail: {
-              draft: {
-                id: row.id,
-                kind: row.kind,
-                gameType: row.kind === 'MILLIONAIRE' ? '0' : '1',
-                title: row.topic || row.cells[1] || '',
-                maxRewardCoins: row.cap ?? row.cells[2] ?? 10,
-                questions: parsed.questions,
-              },
-              onDone: () => {
-                if (root.isConnected) refresh(root);
-              },
-            },
-          }),
-        );
-      } catch {
-        toast('Unable to open draft editor.');
-      }
-    };
-  }
   for (const appeal of [false, true]) {
     if (!(appeal ? row.hasAppealEvidence : row.hasEvidence)) continue;
     const show = document.createElement('button');
@@ -227,6 +263,7 @@ function review(root, row, allowed) {
     $('form', d).before(show);
     show.onclick = async () => {
       show.disabled = true;
+      show.dataset.busy = 'true';
       try {
         const r = await request('support.evidence', { id: row.id, appeal });
         const image = new Image();
@@ -237,6 +274,8 @@ function review(root, row, allowed) {
       } catch {
         show.textContent = 'Unable to load evidence. Retry';
         show.disabled = false;
+      } finally {
+        delete show.dataset.busy;
       }
     };
   }
@@ -247,6 +286,7 @@ function review(root, row, allowed) {
       b = $('button', f);
     if (b.disabled) return;
     b.disabled = true;
+    b.dataset.busy = 'true';
     try {
       if (!allowed.includes(f.elements.decision.value) || !eligible(view, f.elements.decision.value, row))
         throw Error();
@@ -268,10 +308,13 @@ function review(root, row, allowed) {
         reason: f.elements.reason.value.trim(),
       });
       if (result?.id !== row.id || result.status !== 'RECORDED') throw new Error();
+      recordCache.clear();
       d.close();
       toast('Decision recorded.');
     } catch {
       $('.feedback', f).textContent = 'Decision unconfirmed. Check the latest status.';
+    } finally {
+      delete b.dataset.busy;
     }
     if (root.isConnected) refresh(root);
   };
@@ -293,7 +336,7 @@ document.addEventListener('change', (e) => {
 let timer;
 document.addEventListener('input', (e) => {
   const root = e.target.closest('.panel')?.querySelector('[data-records]');
-  if (root && e.target.type === 'search') {
+  if (root && e.target.type === 'search' && !e.target.matches('[data-table-filter]')) {
     clearTimeout(timer);
     timer = setTimeout(() => {
       if (root.isConnected) refresh(root);
@@ -324,16 +367,27 @@ function eligible(view, action, row) {
 function summary(view, r) {
   const next = r.unknownOutcome ? 'Verify operation ' + r.operationId + ' before retrying' : r.holdReason || r.nextAction || r.nextOwner || '';
   if (view === 'refunds')
-    return `Entitled ${usd(r.entitlementCents)} · Pending ${usd(r.pendingCents)} · Posted ${usd(r.postedCents)} · ${r.source || 'Unfunded'} · ${refundLimit(r) ? 'Available ' + usd(refundLimit(r)) : 'On hold'} · ${next}`;
+    return [
+      `Entitled ${usd(r.entitlementCents)}`,
+      `Pending ${usd(r.pendingCents)}`,
+      `Posted ${usd(r.postedCents)}`,
+      r.source ? prettyLabel(r.source) : 'Unfunded',
+      refundLimit(r) ? 'Available ' + usd(refundLimit(r)) : 'On hold',
+      next,
+    ]
+      .filter(Boolean)
+      .join(' · ');
   if (view === 'escrow')
-    return `${releasable(r) ? 'Cleared ' + usd(r.clearedCents) : 'Release blocked'} · ${next}`;
+    return [releasable(r) ? 'Cleared ' + usd(r.clearedCents) : 'Release blocked', next]
+      .filter(Boolean)
+      .join(' · ');
   return next;
 }
 
 function mountSettlement(root, rows) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'primary';
+  button.className = 'primary settlement-batch-btn';
   const selected = () => $$('[data-release]:checked', root).map((el) => rows[Number(el.dataset.release)]);
   const total = (list) => usd(list.reduce((n, item) => n + item.clearedCents, 0));
   function update() {
@@ -359,33 +413,523 @@ function mountSettlement(root, rows) {
       const submit = $('button',form);
       if (submit.disabled) return;
       submit.disabled = true;
+      submit.dataset.busy = 'true';
       form.elements.reason.readOnly = true;
       try {
         const receipt = await request('settlement.confirm', {requestKey,items,reason:form.elements.reason.value.trim()});
         if (receipt.status !== 'POSTED' || receipt.count !== items.length) throw Error();
+        recordCache.clear();
         dialog.close();
         toast('Released · Audit reference ' + receipt.auditId);
         if (root.isConnected) refresh(root);
       } catch {
         $('.feedback',form).textContent = 'Release unconfirmed. Retry the same batch or close and refresh to check holds.';
         submit.disabled = false;
+      } finally {
+        delete submit.dataset.busy;
       }
     };
   };
 }
 
-function reportChart(root, {reportId,columns,rows}) {
-  const series = {
-    'Sales and platform fees': [1,2,3,4], 'Account growth': [1], 'Account status': [1],
-    'Wallet balances by status': [2,3,4], 'Payout rate': [2],
-  }[reportId];
-  if (!series) return;
-  const grouped = series.length > 1;
-  const bars = grouped
-    ? series.map((i) => [columns[i], rows.reduce((sum, r) => sum + Number(r.cells[i]), 0)])
-    : rows.map(({cells}) => [cells[0], Number(cells[series[0]])]);
-  const peak = Math.max(1,...bars.map(([,value]) => Math.abs(value)));
-  root.insertAdjacentHTML('afterbegin', `<figure class="stack"><figcaption>${esc(grouped ? reportId : columns[series[0]])}</figcaption>${bars.map(([label,value]) =>
-    `<div><div class="between"><span>${esc(label)}</span><strong>${esc(value.toLocaleString('en-US',{maximumFractionDigits:2}))}${reportId === 'Payout rate' ? '%' : ''}</strong></div>
-    <progress style="width:100%" max="${peak}" value="${Math.abs(value)}" aria-label="${esc(label)}"></progress></div>`).join('')}</figure>`);
+const num = (v) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+const fmtInt = (n) => Math.round(num(n)).toLocaleString('en-US');
+const fmtUsd = (n) => '$' + num(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtPct = (n) => num(n).toLocaleString('en-US', { maximumFractionDigits: 1 }) + '%';
+const prettyLabel = (s) =>
+  String(s ?? '—')
+    .replace(/_/g, ' ')
+    .replace(/\b([A-Z]{2,})\b/g, (m) => m[0] + m.slice(1).toLowerCase());
+const STATUS_TONES = {
+  ACTIVE: 'ok', PUBLISHED: 'ok', APPROVED: 'ok', RESOLVED: 'ok', PAID: 'ok', CONFIRMED: 'ok', VERIFIED: 'ok', UPHELD: 'ok', ADMITTED: 'ok', COMPLETED: 'ok', RELEASED: 'ok', UNUSED: 'ok', READY: 'ok',
+  PENDING: 'warn', PENDING_REVIEW: 'warn', PROCESSING: 'warn', CHANGES_REQUESTED: 'warn', OPEN: 'warn', REFERRED: 'warn', ESCROW: 'warn', RESTRICTED: 'warn', ON_HOLD: 'warn', ESCALATED: 'warn',
+  APPEALED: 'info',
+  SUSPENDED: 'danger', REJECTED: 'danger', FAILED: 'danger', CANCELLED: 'danger', REVOKED: 'danger', VOID: 'danger', REMOVED: 'danger', NO_SHOW: 'danger', OVERTURNED: 'danger',
+  DRAFT: 'neutral', ARCHIVED: 'neutral', CLOSED: 'neutral', INACTIVE: 'neutral', USED: 'neutral', EXPIRED: 'neutral',
+};
+function formatTableCell(colName, formatted, ci, viewKey = '') {
+  const raw = String(formatted ?? '');
+  const trimmed = raw.trim();
+  const upper = trimmed.toUpperCase().replace(/\s+/g, '_');
+  const col = String(colName || '');
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC$/.test(trimmed)) {
+    return `<span class="cell-nowrap">${esc(trimmed)}</span>`;
+  }
+  if (viewKey === 'audit' && /action/i.test(col) && /^[a-z]+\.[a-z_]+$/i.test(trimmed)) {
+    const label = trimmed.replace(/[._]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+    return `<span class="status-badge" data-tone="neutral">${esc(label)}</span>`;
+  }
+  if (Object.hasOwn(STATUS_TONES, upper) && (/status|state|review|lifecycle|outcome|type|funding/i.test(col) || trimmed === trimmed.toUpperCase())) {
+    return `<span class="status-badge" data-tone="${STATUS_TONES[upper]}">${esc(prettyLabel(raw))}</span>`;
+  }
+  if (/^[A-Z][A-Z0-9_]{2,}$/.test(trimmed)) {
+    if (/activity|source|bucket|case|type|track|branch|game/i.test(col)) {
+      return `<span class="status-badge" data-tone="neutral">${esc(prettyLabel(raw))}</span>`;
+    }
+    return esc(prettyLabel(raw));
+  }
+  if (ci > 0 && /^[+-]?\$?-?\d[\d,]*(\.\d+)?%?$/.test(trimmed)) {
+    const isDelta = /^(usd|change)$/i.test(col.trim());
+    const n = Number(trimmed.replace(/[^0-9.-]/g, ''));
+    const cls = isDelta && n > 0 ? 'cell-num num-pos' : isDelta && n < 0 ? 'cell-num num-neg' : 'cell-num';
+    let display = isDelta && n > 0 && !trimmed.startsWith('+') ? '+' + trimmed : raw;
+    if (viewKey === 'offers' && /cost/i.test(col)) display = `${trimmed} coins`;
+    if (viewKey === 'offers' && /budget/i.test(col) && !trimmed.startsWith('$')) display = `$${trimmed}`;
+    return `<span class="${cls}">${esc(display)}</span>`;
+  }
+  if (trimmed.length > 72 && !/email/i.test(col)) {
+    const shortVal = trimmed.slice(0, 68).trimEnd() + '…';
+    return `<div class="cell-expand-wrap"><span>${esc(shortVal)}</span><button type="button" class="cell-expand-btn" data-do="inspectText" data-title="${esc(col || 'Details')}" data-full="${esc(trimmed)}">Details</button></div>`;
+  }
+  return esc(raw);
+}
+const shortLbl = (s, max = 24) => (String(s).length > max ? String(s).slice(0, max - 1) + '…' : String(s));
+
+function sumCol(rows, idx) {
+  return rows.reduce((acc, r) => acc + num(r.cells[idx]), 0);
+}
+
+function reportActionLink(reportId, zone, eventId) {
+  if (zone === 'member') {
+    if (reportId === 'Occupancy') return ['Manage attendees', '#/member/attendees'];
+    if (reportId === 'Registrations, check-ins and no-shows') return ['Open QR check-in', '#/member/checkin'];
+    return eventId ? ['View public page', '#/events/' + encodeURIComponent(eventId)] : ['My events', '#/member/events'];
+  }
+  const map = {
+    'Sales and platform fees': ['Open settlements', '#/admin/settlements'],
+    'Payout rate': ['Review payouts', '#/admin/settlements'],
+    'Account growth': ['Manage accounts', '#/admin/accounts'],
+    'Account status': ['Manage accounts', '#/admin/accounts'],
+    'Wallet balances by status': ['Manage accounts', '#/admin/accounts'],
+    Disputes: ['Referred cases', '#/admin/referrals'],
+    'Dispute resolution': ['Open disputes', '#/moderator/cases'],
+    'Event activity': ['Explore catalog', '#/member/discover'],
+    Moderation: ['Open review queue', '#/moderator/event-queue'],
+    'Rating distribution': ['Review queue', '#/moderator/event-queue'],
+    Achievements: ['Platform policies', '#/admin/policies'],
+    'Achievements by category and tier': ['Manage milestones', '#/moderator/milestones'],
+    Favorites: ['Explore catalog', '#/member/discover'],
+    'Saved events and categories': ['Manage categories', '#/moderator/categories'],
+    'Booking conversion': ['Open review queue', '#/moderator/event-queue'],
+    'Coin circulation': ['Manage offers', '#/moderator/inventory'],
+    'Check-ins and games': ['Game studio', '#/moderator/games'],
+    'Reward inventory': ['Platform policies', '#/admin/policies'],
+    'Voucher redemptions': ['Manage offers', '#/moderator/inventory'],
+    Games: ['Platform policies', '#/admin/policies'],
+  };
+  return map[reportId] || null;
+}
+
+function reportCards(reportId, columns, rows) {
+  switch (reportId) {
+    case 'Sales and platform fees': {
+      const gmv = sumCol(rows, 1), paid = sumCol(rows, 2), ref = sumCol(rows, 3), fee = sumCol(rows, 4);
+      return [
+        ['Total GMV', fmtUsd(gmv), 'Gross ticket value'],
+        ['Actual paid', fmtUsd(paid), 'Confirmed payments'],
+        ['Refunded', fmtUsd(ref), paid > 0 ? fmtPct((ref / paid) * 100) + ' of paid' : 'No refunds'],
+        ['Net platform fees', fmtUsd(fee), paid > 0 ? fmtPct((fee / paid) * 100) + ' take rate' : 'Platform share'],
+      ];
+    }
+    case 'Account growth': {
+      const total = sumCol(rows, 1);
+      const peak = rows.reduce((b, r) => (num(r.cells[1]) > num(b.cells[1]) ? r : b), rows[0]);
+      return [
+        ['New accounts', fmtInt(total), `${rows.length} active month${rows.length === 1 ? '' : 's'}`],
+        ['Peak month', peak.cells[0], `${fmtInt(peak.cells[1])} sign-ups`],
+        ['Monthly average', fmtInt(total / rows.length), 'Accounts / month'],
+      ];
+    }
+    case 'Account status':
+    case 'Wallet balances by status': {
+      const accounts = sumCol(rows, 1), avail = sumCol(rows, 2), escrow = sumCol(rows, 3), pend = sumCol(rows, 4);
+      return [
+        ['Accounts', fmtInt(accounts), `${rows.length} status groups`],
+        ['Available', fmtUsd(avail), 'Spendable funds'],
+        ['In escrow', fmtUsd(escrow), 'Awaiting settlement'],
+        ['Pending payout', fmtUsd(pend), 'In withdrawal queue'],
+      ];
+    }
+    case 'Payout rate': {
+      const count = sumCol(rows, 1), vol = sumCol(rows, 3);
+      const top = rows.reduce((b, r) => (num(r.cells[1]) > num(b.cells[1]) ? r : b), rows[0]);
+      return [
+        ['Total payouts', fmtInt(count), 'All requests'],
+        ['Total volume', fmtUsd(vol), 'Requested & settled'],
+        ['Leading status', prettyLabel(top.cells[0]), `${fmtPct(top.cells[2])} share`],
+      ];
+    }
+    case 'Event activity':
+    case 'Moderation': {
+      const total = sumCol(rows, 2);
+      const pub = rows
+        .filter((r) => ['PUBLISHED', 'APPROVED'].includes(String(r.cells[0]).toUpperCase()))
+        .reduce((a, r) => a + num(r.cells[2]), 0);
+      const pend = rows
+        .filter((r) => ['PENDING_REVIEW', 'PENDING'].includes(String(r.cells[0]).toUpperCase()))
+        .reduce((a, r) => a + num(r.cells[2]), 0);
+      return [
+        ['Total events', fmtInt(total), `${rows.length} state groups`],
+        ['Approved / live', fmtInt(pub), total ? fmtPct((pub / total) * 100) + ' of total' : '—'],
+        ['Pending review', fmtInt(pend), 'Needs review'],
+      ];
+    }
+    case 'Disputes':
+    case 'Dispute resolution': {
+      const total = sumCol(rows, 2);
+      const closed = rows
+        .filter((r) => ['RESOLVED', 'REJECTED', 'CLOSED', 'UPHELD', 'OVERTURNED'].includes(String(r.cells[1])))
+        .reduce((a, r) => a + num(r.cells[2]), 0);
+      return [
+        ['Total cases', fmtInt(total), 'All dispute types'],
+        ['Resolved / closed', fmtInt(closed), total ? fmtPct((closed / total) * 100) + ' resolved' : '—'],
+        ['Open / active', fmtInt(total - closed), 'Needs attention'],
+      ];
+    }
+    case 'Rating distribution': {
+      const total = sumCol(rows, 1);
+      const weighted = rows.reduce((a, r) => a + num(r.cells[0]) * num(r.cells[1]), 0);
+      const five = rows.find((r) => num(r.cells[0]) === 5);
+      return [
+        ['Average rating', `${total ? (weighted / total).toFixed(2) : '0.00'} / 5.0`, `${fmtInt(total)} reviews`],
+        ['5-star share', total ? fmtPct((num(five?.cells[1]) / total) * 100) : '0%', `${fmtInt(five?.cells[1] || 0)} five-star`],
+      ];
+    }
+    case 'Achievements':
+    case 'Achievements by category and tier':
+      return [
+        ['Total awards', fmtInt(sumCol(rows, 2)), 'Unlocked by members'],
+        ['Milestone tiers', fmtInt(rows.length), 'Configured tracks'],
+      ];
+    case 'Favorites':
+    case 'Saved events and categories': {
+      const saved = sumCol(rows, 1), active = sumCol(rows, 2), conv = sumCol(rows, 3);
+      return [
+        ['Events saved', fmtInt(saved), `${rows.length} categories`],
+        ['Active saves', fmtInt(active), 'Current bookmarks'],
+        ['Converted bookings', fmtInt(conv), active ? fmtPct((conv / active) * 100) + ' conversion' : '—'],
+      ];
+    }
+    case 'Booking conversion': {
+      const orders = sumCol(rows, 1);
+      const avg = rows.reduce((a, r) => a + num(r.cells[2]), 0) / rows.length;
+      return [
+        ['Total orders', fmtInt(orders), `${rows.length} events`],
+        ['Avg conversion', fmtPct(avg), 'Confirmed bookings'],
+      ];
+    }
+    case 'Coin circulation':
+    case 'Check-ins and games': {
+      const net = sumCol(rows, 2);
+      return [
+        ['Transactions', fmtInt(sumCol(rows, 1)), `${rows.length} sources`],
+        ['Net coin flow', (net >= 0 ? '+' : '') + fmtInt(net), 'Across coin ledger'],
+      ];
+    }
+    case 'Reward inventory':
+    case 'Voucher redemptions': {
+      const stock = sumCol(rows, 1), red = sumCol(rows, 2), used = sumCol(rows, 3);
+      return [
+        ['In stock', fmtInt(stock), `${rows.length} offers`],
+        ['Redeemed', fmtInt(red), 'Claimed by members'],
+        ['Used', fmtInt(used), red ? fmtPct((used / red) * 100) + ' applied' : 'Not yet applied'],
+      ];
+    }
+    case 'Games': {
+      const plays = sumCol(rows, 1), coins = sumCol(rows, 2);
+      return [
+        ['Games', fmtInt(rows.length), 'Mini-game catalog'],
+        ['Total plays', fmtInt(plays), 'Recorded sessions'],
+        ['Coins awarded', fmtInt(coins), plays ? `${fmtInt(coins / plays)} / play` : '—'],
+      ];
+    }
+    case 'Free and paid tickets': {
+      const issued = sumCol(rows, 1), voided = sumCol(rows, 2), paid = sumCol(rows, 3), ref = sumCol(rows, 4);
+      return [
+        ['Tickets issued', fmtInt(issued), `${fmtInt(issued - voided)} active`],
+        ['Voided', fmtInt(voided), issued ? fmtPct((voided / issued) * 100) + ' void rate' : '—'],
+        ['Paid revenue', fmtUsd(paid), 'Confirmed sales'],
+        ['Refunded', fmtUsd(ref), 'Returned to buyers'],
+      ];
+    }
+    case 'Occupancy': {
+      const cap = num(rows[0].cells[0]), active = num(rows[0].cells[1]), rem = num(rows[0].cells[2]), pct = num(rows[0].cells[3]);
+      return [
+        ['Capacity', fmtInt(cap), 'Maximum guests'],
+        ['Active tickets', fmtInt(active), 'Confirmed spots'],
+        ['Remaining', fmtInt(rem), 'Open spots'],
+        ['Occupancy', fmtPct(pct), 'Fill rate'],
+      ];
+    }
+    case 'Registrations, check-ins and no-shows': {
+      const reg = num(rows[0].cells[0]), adm = num(rows[0].cells[1]), ns = num(rows[0].cells[2]);
+      return [
+        ['Registered', fmtInt(reg), 'Confirmed guests'],
+        ['Admitted', fmtInt(adm), 'Checked in'],
+        ['No-shows', fmtInt(ns), 'Did not attend'],
+        ['Check-in rate', fmtPct(reg > 0 ? (adm / reg) * 100 : 0), 'Attendance rate'],
+      ];
+    }
+    default:
+      return [['Records', fmtInt(rows.length), columns.length + ' columns']];
+  }
+}
+
+function mountReportCanvas(root, { reportId, rows }) {
+  const canvas = $('.report-canvas', root);
+  if (!canvas || !rows?.length) return;
+  switch (reportId) {
+    case 'Sales and platform fees': {
+      const top = [...rows].sort((a, b) => num(b.cells[2]) - num(a.cells[2])).slice(0, 8);
+      renderBarChart(
+        canvas,
+        top.map((r) => shortLbl(r.cells[0])),
+        [
+          { label: 'GMV', data: top.map((r) => num(r.cells[1])), color: '#94a3b8', unit: '$' },
+          { label: 'Paid', data: top.map((r) => num(r.cells[2])), color: '#234ec6', unit: '$' },
+          { label: 'Platform fees', data: top.map((r) => num(r.cells[4])), color: '#0d9488', unit: '$' },
+          { label: 'Refunded', data: top.map((r) => num(r.cells[3])), color: '#e11d48', unit: '$' },
+        ],
+        { unit: '$' },
+      );
+      break;
+    }
+    case 'Account growth':
+      renderAreaChart(
+        canvas,
+        rows.slice(-12).map((r) => r.cells[0]),
+        rows.slice(-12).map((r) => num(r.cells[1])),
+        { label: 'New accounts', color: '#234ec6' },
+      );
+      break;
+    case 'Account status':
+      renderDoughnutChart(
+        canvas,
+        rows.map((r) => prettyLabel(r.cells[0])),
+        rows.map((r) => num(r.cells[1])),
+      );
+      break;
+    case 'Wallet balances by status':
+      renderBarChart(
+        canvas,
+        rows.map((r) => prettyLabel(r.cells[0])),
+        [
+          { label: 'Available', data: rows.map((r) => num(r.cells[2])), color: '#234ec6', unit: '$' },
+          { label: 'Escrow', data: rows.map((r) => num(r.cells[3])), color: '#0d9488', unit: '$' },
+          { label: 'Pending payout', data: rows.map((r) => num(r.cells[4])), color: '#d97706', unit: '$' },
+        ],
+        { unit: '$' },
+      );
+      break;
+    case 'Payout rate':
+      renderDoughnutChart(
+        canvas,
+        rows.map((r) => `${prettyLabel(r.cells[0])} (${fmtUsd(r.cells[3])})`),
+        rows.map((r) => num(r.cells[1])),
+      );
+      break;
+    case 'Event activity':
+    case 'Moderation':
+    case 'Disputes':
+    case 'Dispute resolution':
+    case 'Achievements':
+    case 'Achievements by category and tier': {
+      const sorted = [...rows].sort((a, b) => num(b.cells[2]) - num(a.cells[2])).slice(0, 10);
+      renderBarChart(
+        canvas,
+        sorted.map((r) => `${prettyLabel(r.cells[0])} · ${prettyLabel(r.cells[1])}`),
+        [{ label: 'Count', data: sorted.map((r) => num(r.cells[2])), colors: PALETTE }],
+        { horizontal: true, showLegend: false },
+      );
+      break;
+    }
+    case 'Rating distribution':
+      renderBarChart(
+        canvas,
+        rows.map((r) => `${r.cells[0]} ★`),
+        [{ label: 'Reviews', data: rows.map((r) => num(r.cells[1])), colors: ['#e11d48', '#f97316', '#eab308', '#0d9488', '#234ec6'] }],
+        { showLegend: false },
+      );
+      break;
+    case 'Favorites':
+    case 'Saved events and categories':
+      renderBarChart(
+        canvas,
+        rows.map((r) => shortLbl(r.cells[0])),
+        [
+          { label: 'Active saves', data: rows.map((r) => num(r.cells[2])), color: '#234ec6' },
+          { label: 'Converted bookings', data: rows.map((r) => num(r.cells[3])), color: '#0d9488' },
+        ],
+      );
+      break;
+    case 'Booking conversion': {
+      const sorted = [...rows].sort((a, b) => num(b.cells[2]) - num(a.cells[2])).slice(0, 8);
+      renderBarChart(
+        canvas,
+        sorted.map((r) => shortLbl(r.cells[0])),
+        [{ label: 'Confirmed %', data: sorted.map((r) => num(r.cells[2])), color: '#234ec6', unit: '%' }],
+        { horizontal: true, unit: '%', showLegend: false },
+      );
+      break;
+    }
+    case 'Coin circulation':
+    case 'Check-ins and games':
+      renderBarChart(
+        canvas,
+        rows.map((r) => prettyLabel(r.cells[0])),
+        [
+          {
+            label: 'Net coins',
+            data: rows.map((r) => num(r.cells[2])),
+            colors: rows.map((r) => (num(r.cells[2]) < 0 ? '#e11d48' : '#234ec6')),
+          },
+        ],
+        { horizontal: true, showLegend: false },
+      );
+      break;
+    case 'Reward inventory':
+    case 'Voucher redemptions':
+      renderBarChart(
+        canvas,
+        rows.map((r) => shortLbl(r.cells[0])),
+        [
+          { label: 'In stock', data: rows.map((r) => num(r.cells[1])), color: '#234ec6' },
+          { label: 'Redeemed', data: rows.map((r) => num(r.cells[2])), color: '#6366f1' },
+          { label: 'Used', data: rows.map((r) => num(r.cells[3])), color: '#0d9488' },
+        ],
+      );
+      break;
+    case 'Games':
+      renderBarChart(
+        canvas,
+        rows.map((r) => shortLbl(r.cells[0])),
+        [
+          { label: 'Plays', data: rows.map((r) => num(r.cells[1])), color: '#234ec6' },
+          { label: 'Coins awarded', data: rows.map((r) => num(r.cells[2])), color: '#d97706' },
+        ],
+      );
+      break;
+    case 'Free and paid tickets':
+      renderBarChart(
+        canvas,
+        rows.map((r) => prettyLabel(r.cells[0])),
+        [
+          { label: 'Issued', data: rows.map((r) => num(r.cells[1])), color: '#234ec6' },
+          { label: 'Voided', data: rows.map((r) => num(r.cells[2])), color: '#e11d48' },
+        ],
+      );
+      break;
+    case 'Occupancy': {
+      const pct = num(rows[0].cells[3]);
+      renderGaugeChart(canvas, pct, { accent: pct >= 85 ? '#059669' : '#234ec6', label: 'Occupied' });
+      const bar = $('.report-canvas-side', root);
+      if (bar) {
+        renderBarChart(
+          bar,
+          ['Active tickets', 'Remaining spots'],
+          [{ label: 'Spots', data: [num(rows[0].cells[1]), Math.max(0, num(rows[0].cells[2]))], colors: ['#234ec6', '#cbd5e1'] }],
+          { horizontal: true, showLegend: false },
+        );
+      }
+      break;
+    }
+    case 'Registrations, check-ins and no-shows': {
+      const reg = num(rows[0].cells[0]), adm = num(rows[0].cells[1]), ns = num(rows[0].cells[2]);
+      const rate = reg > 0 ? (adm / reg) * 100 : 0;
+      renderGaugeChart(canvas, rate, { accent: '#0d9488', label: 'Checked in' });
+      const bar = $('.report-canvas-side', root);
+      if (bar) {
+        renderBarChart(
+          bar,
+          ['Admitted', 'Pending door', 'No-shows'],
+          [{ label: 'Guests', data: [adm, Math.max(0, reg - adm - ns), ns], colors: ['#0d9488', '#234ec6', '#e11d48'] }],
+          { horizontal: true, showLegend: false },
+        );
+      }
+      break;
+    }
+  }
+}
+
+function buildReportView(response, params, headers, cells) {
+  const { reportId, columns, rows, global: isGlobal } = response;
+  const scopeLabel =
+    params.zone === 'member'
+      ? 'Own event · Private'
+      : isGlobal
+        ? 'All-time totals'
+        : params.from || params.to || params.categoryId
+          ? 'Filtered range'
+          : 'All matching events';
+  const jump = reportActionLink(reportId, params.zone, params.eventId);
+  const toolbar = `<div class="viz-toolbar">
+    <div class="viz-meta">
+      <span class="viz-scope">${icon(isGlobal ? 'globe' : 'filter', 14)} ${esc(scopeLabel)}</span>
+      <span class="viz-count">${rows.length} ${rows.length === 1 ? 'row' : 'rows'}</span>
+    </div>
+    <div class="viz-actions">
+      ${jump ? `<a class="viz-jump-btn" href="${jump[1]}">${esc(jump[0])} ${icon('arrow-up-right', 14)}</a>` : ''}
+      ${rows.length && params.zone !== 'member' ? `<button type="button" class="export-csv-btn">${icon('download', 15)} Export CSV</button>` : ''}
+    </div>
+  </div>`;
+  if (!rows.length) {
+    return (
+      toolbar +
+      empty('No records for ' + (reportId || 'this report'), 'Adjust date or category filters, or check back after new activity.', 'chart-column')
+    );
+  }
+  const cards = reportCards(reportId, columns, rows);
+  const kpiHtml = `<div class="viz-kpis">${cards
+    .map(
+      ([label, val, sub]) =>
+        `<div class="viz-kpi"><small>${esc(label)}</small><strong>${esc(val)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}</div>`,
+    )
+    .join('')}</div>`;
+
+  const isGauge = ['Occupancy', 'Registrations, check-ins and no-shows'].includes(reportId);
+  const isDonut = ['Account status', 'Payout rate'].includes(reportId);
+  let chartBox;
+  if (isGauge) {
+    const pct =
+      reportId === 'Occupancy'
+        ? num(rows[0].cells[3])
+        : num(rows[0].cells[0]) > 0
+          ? (num(rows[0].cells[1]) / num(rows[0].cells[0])) * 100
+          : 0;
+    const sub = reportId === 'Occupancy' ? 'Occupied' : 'Checked in';
+    chartBox = `<div class="viz-card viz-gauge-grid">
+      <div class="viz-gauge-wrap"><canvas class="report-canvas"></canvas><div class="donut-center"><strong>${fmtPct(pct)}</strong><span>${sub}</span></div></div>
+      <div class="viz-side-canvas"><canvas class="report-canvas-side"></canvas></div>
+    </div>`;
+  } else if (isDonut) {
+    const total = sumCol(rows, 1);
+    chartBox = `<div class="viz-card viz-donut-grid">
+      <div class="viz-gauge-wrap"><canvas class="report-canvas"></canvas><div class="donut-center"><strong>${fmtInt(total)}</strong><span>total</span></div></div>
+      <div class="bento-legend">${rows
+        .map(
+          (r, i) =>
+            `<div class="legend-chip"><i style="background:${PALETTE[i % PALETTE.length]}"></i><span>${esc(prettyLabel(r.cells[0]))}</span><strong>${esc(r.cells[1])}</strong></div>`,
+        )
+        .join('')}</div>
+    </div>`;
+  } else {
+    chartBox = `<div class="viz-card"><div class="viz-canvas-stage"><canvas class="report-canvas"></canvas></div></div>`;
+  }
+
+  const alignedCells = cells.map((row) =>
+    row.map((cell, ci) => {
+      const raw = String(rows[0]?.cells[ci] ?? '');
+      const numeric = ci > 0 && /^-?\d+(\.\d+)?$/.test(raw);
+      return numeric ? `<span class="viz-num">${cell}</span>` : cell;
+    }),
+  );
+  return `<div class="report-viz">
+    ${toolbar}
+    ${kpiHtml}
+    ${chartBox}
+    <div class="viz-table-wrap">${table(headers, alignedCells)}</div>
+  </div>`;
 }

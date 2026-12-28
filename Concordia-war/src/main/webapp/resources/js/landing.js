@@ -1,5 +1,5 @@
 import { $, $$, actions, btn, esc, icon } from './ui.js';
-import { roleHome } from './auth.js';
+import { roleHome, isStaff } from './auth.js';
 import { cityEdition, lineup, discovery, mountDiscovery } from './discover.js';
 
 const local = (options) => new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', ...options });
@@ -9,15 +9,15 @@ const day = local({ month: 'short', day: 'numeric' }),
 const foot = () => $('#home-footer').innerHTML;
 const cover = (e) => e.bannerUrl ? `src="${esc(e.bannerUrl)}"` : 'hidden';
 function brandHero(hasEvents) {
-  const staff = roleHome() && !roleHome().startsWith('member/');
+  const staff = isStaff();
   const hero = $('#home-hero').content.firstElementChild.cloneNode(true);
   const explore = hasEvents
     ? btn('Explore events ' + icon('arrow-down', 18), 'scroll', 'highlights', 'cc-primary')
     : `<a class="cc-primary" href="#/member/discover">Explore events ${icon('arrow-right', 18)}</a>`;
-  const rewards = staff
-    ? ''
+  const secondary = staff
+    ? `<a class="cc-secondary" href="#/${roleHome()}">Back to Workspace ${icon('arrow-up-right', 18)}</a>`
     : btn('Rewards ' + icon('arrow-down', 18), 'scroll', 'member-perks', 'cc-secondary');
-  $('.cc-start', hero).innerHTML = explore + rewards;
+  $('.cc-start', hero).innerHTML = explore + secondary;
   return hero.outerHTML;
 }
 const locationOf = (e) =>
@@ -35,7 +35,7 @@ function spotlight(lead, items, heading) {
  <h2>Featured event</h2>
  <article>
  <a href="${eventLink(lead)}" class="playbill">
- <img ${cover(lead)} alt="" loading="lazy">
+ <img ${cover(lead)} alt="" decoding="async">
  <span class="spot-tag">${esc(lead.category || 'Event')}</span>
  <div class="spot-copy">
  <time datetime="${esc(lead.startDate)}">${when(lead)}</time>
@@ -51,7 +51,7 @@ function spotlight(lead, items, heading) {
  <div class="spot-list">${items
    .map(
      (e) => `<a href="${eventLink(e)}">
- <img ${cover(e)} alt="" loading="lazy">
+ <img ${cover(e)} alt="" decoding="async">
  <div><time datetime="${esc(e.startDate)}">${day.format(e.start)}${e.dateOnly ? '' : ' · ' + time.format(e.start)}</time>
  <h3>${esc(e.title)}</h3><span>${esc(locationOf(e))}</span></div>${icon('arrow-up-right', 21)}</a>`,
    )
@@ -78,7 +78,7 @@ function edition(picks) {
    topics.length
      ? `<section class="district">
  <div class="city-head"><h2>Browse by category</h2></div>
- <div class="districts">${topics.map(({ id, name, count, event, symbol }) => btn(`<img loading="lazy" ${cover(event)} alt=""><span>${icon(symbol, 23)} ${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 32)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
+ <div class="districts">${topics.map(({ id, name, count, event, symbol }) => btn(`<img ${cover(event)} alt=""><span>${icon(symbol, 23)} ${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 32)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
      : ''
  }
  ${
@@ -86,11 +86,11 @@ function edition(picks) {
      ? `<section class="night-list">
  <div class="city-head"><h2>More dates to explore</h2>${events.length > 1 ? btn(icon('shuffle', 20) + 'Pick for me', 'cityShuffle', '', 'city-random') : ''}</div>
  <div class="night-program">
- <div class="night-frame">${events.map((e, i) => `<img alt="" loading="lazy" ${cover(e)} class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
+ <div class="night-frame">${events.map((e, i) => `<img alt="" decoding="async" ${cover(e)} class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
  <div class="night-rows">${events
    .map(
      (e, i) => `<a href="#/events/${encodeURIComponent(e.id)}" class="${i ? '' : 'selected'}">
- <img alt="" loading="lazy" ${cover(e)}><time datetime="${esc(e.startDate)}">${day.format(e.start)}</time><span><strong>${esc(e.title)}</strong><small>${esc(e.place)}</small></span>${icon('arrow-up-right', 24)}</a>`,
+ <img alt="" decoding="async" ${cover(e)}><time datetime="${esc(e.startDate)}">${day.format(e.start)}</time><span><strong>${esc(e.title)}</strong><small>${esc(e.place)}</small></span>${icon('arrow-up-right', 24)}</a>`,
    )
    .join('')}</div></div></section>`
      : ''
@@ -99,7 +99,7 @@ function edition(picks) {
    staff
      ? ''
      : `<section class="city-perks" id="member-perks">
- <div class="pass-art" aria-hidden="true"><div class="city-pass"><img loading="lazy" src="resources/assets/39.jpg" alt=""><div><b>Concordia</b>${icon('ticket', 32)}</div><strong>Member<br>rewards</strong><span></span></div></div>
+ <div class="pass-art" aria-hidden="true"><div class="city-pass"><img decoding="async" src="resources/assets/39.jpg" alt=""><div><b>Concordia</b>${icon('ticket', 32)}</div><strong>Member<br>rewards</strong><span></span></div></div>
  <div><h2>Make every<br>check-in count.</h2><p>Earn coins at eligible events and play daily mini-games. Trade your coins for vouchers and gifts.</p>
  <div class="reward-actions"><a class="city-pill" href="#/member/games">Play mini-games ${icon('arrow-up-right', 18)}</a><a class="redeem-link" href="#/member/store">Browse rewards ${icon('arrow-up-right', 18)}</a></div></div>
  </section>
@@ -147,6 +147,12 @@ document.addEventListener('pointerdown', showTouchPress, { passive: true });
 
 export function mountHome() {
   mountEdition();
+  setTimeout(() => {
+    $$('#main img[src]').forEach((im) => im.decode?.().catch(() => {}));
+    const hostBg = new Image();
+    hostBg.src = 'resources/assets/2.jpg';
+    hostBg.decode?.().catch(() => {});
+  }, 120);
   const intro = $('.cc-intro');
   if (intro && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
     import('./monogram.js')

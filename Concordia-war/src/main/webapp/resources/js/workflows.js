@@ -1,7 +1,13 @@
 import { mountRecords } from './records.js';
 import { request } from './gateway.js';
-import { collectQuestions, openGameEditor, questionCard } from './minigames.js';
-import { actions, forms, modal, btn, field, form, toast, esc, $, assignIds, paint, showUnavailable } from './ui.js';
+import { getCachedProfile, peekProfile } from './home-sections.js';
+import { syncProfileSummary } from './member.js';
+import { actions, forms, modal, btn, field, form, toast, esc, $, showUnavailable } from './ui.js';
+
+let policiesCache = null;
+document.addEventListener('sessionchange', () => {
+  policiesCache = null;
+});
 
 function bind(key, op, submit, payload = (f) => new FormData(f)) {
   forms[key] = async (f) => {
@@ -11,16 +17,18 @@ function bind(key, op, submit, payload = (f) => new FormData(f)) {
     const output = $('.feedback', f);
     output.textContent = 'Working…';
     button.disabled = true;
+    button.dataset.busy = 'true';
     try {
       const result = await request(op, payload(f));
       if (!f.isConnected || f.closest('dialog:not([open])')) return;
       output.textContent = '';
       if (result?.status === 'SIGN_IN_REQUIRED') return actions.auth('login');
       submit(result, f);
-    } catch {
-      output.textContent = 'Unable to confirm the request. Check your records before retrying.';
+    } catch (err) {
+      output.textContent = err?.reason || err?.message || 'Unable to confirm the request. Check your records before retrying.';
     } finally {
       button.disabled = false;
+      delete button.dataset.busy;
     }
   };
 }
@@ -33,10 +41,14 @@ const saved = (status, message) => (r, f) => {
   }
   if (['profile', 'policies'].includes(f.dataset.form)) {
     f.querySelector('[name=version]')?.remove();
-    hydrateForms();
+    if (f.dataset.form === 'profile') document.dispatchEvent(new Event('profilechange'));
+    if (f.dataset.form === 'policies') policiesCache = null;
+    hydrateForms(true);
   }
-  if (['policies', 'moderator', 'voucher', 'achievement', 'wheel', 'publishGame'].includes(f.dataset.form))
+  if (['policies', 'moderator', 'voucher', 'achievement', 'wheel', 'publishGame'].includes(f.dataset.form)) {
+    document.dispatchEvent(new Event('recordschange'));
     mountRecords();
+  }
   toast(message);
 };
 for (const [name, op, status, message] of [
@@ -90,50 +102,24 @@ bind('generateGame', 'games.generate', (result) => {
     )
   )
     throw new Error();
-  mountRecords();
-  openGameEditor(result);
+  modal(
+    'Review game',
+    form(
+      'publishGame',
+      '<input type="hidden" name="previewId" value="' +
+        esc(result.previewId) +
+        '">' +
+        result.questions
+          .map(
+            (q, i) =>
+              `<section><strong>${i + 1}. ${esc(q.prompt)}</strong>${Array.isArray(q.options) ? '<ol>' + q.options.map((o) => '<li>' + esc(o) + '</li>').join('') + '</ol>' : ''}<p>Answer: ${esc(q.answer)}</p></section>`,
+          )
+          .join('') +
+        '<label class="toggle"><input name="reviewed" type="checkbox" required>I checked every prompt and answer for accuracy before publishing.</label>',
+      'Publish game',
+    ),
+  );
 });
-forms.manualGame = async (f) => {
-  const button = $('button[type=submit]', f);
-  if (button.disabled) return;
-  const output = $('.feedback', f);
-  const container = $('.question-editor', f);
-  const quiz = f.elements.manualGameType.value === '0';
-  let questions;
-  try {
-    questions = collectQuestions(container, quiz);
-  } catch (err) {
-    output.textContent = err.message;
-    return;
-  }
-  output.textContent = 'Saving draft…';
-  button.disabled = true;
-  try {
-    const result = await request('games.manual', {
-      gameType: quiz ? '0' : '1',
-      title: f.elements.title.value.trim(),
-      maxRewardCoins: Number(f.elements.maxRewardCoins.value),
-      questions,
-    });
-    if (!f.isConnected) return;
-    if (!result?.previewId || !Array.isArray(result.questions) || !result.questions.length) throw new Error();
-    output.textContent = '';
-    f.reset();
-    container.dataset.quiz = '1';
-    container.innerHTML = questionCard(true, 0);
-    const addBtn = $('[data-do=addQuestion]', f);
-    if (addBtn) addBtn.textContent = 'Add question';
-    assignIds(container);
-    paint();
-    toast('Manual draft saved.');
-    mountRecords();
-    openGameEditor(result);
-  } catch {
-    if (f.isConnected) output.textContent = 'Unable to save manual draft. Check your entries and try again.';
-  } finally {
-    button.disabled = false;
-  }
-};
 bind('publishGame', 'games.publish', saved('PUBLISHED', 'Game published.'));
 bind('generateEvent', 'events.describe', (r, f) => {
   if (!r?.description?.trim()) throw new Error();
@@ -180,39 +166,65 @@ bind('changeOtp', 'profile.passwordConfirm', (r) => {
   if (r.status !== 'UPDATED') throw Error();
   actions.signOut();
 });
-export async function hydrateForms() {
-  const form = $('[data-form=profile],[data-form=policies]');
-  if (!form) return;
-  const profile = form.dataset.form === 'profile';
-  const fields = Array.from(form.elements);
-  fields.forEach((el) => (el.disabled = true));
-  const msg = $('.feedback', form);
-  msg.textContent = 'Loading…';
-  try {
-    const data = await request(profile ? 'profile.get' : 'policies.get', {});
-    if (!form.isConnected) return;
-    if (!data || data.version == null) throw new Error();
-    for (const el of fields) {
-      if (el.name && el.type !== 'file' && Object.hasOwn(data, el.name)) el.value = data[el.name] ?? '';
-      el.disabled = false;
-    }
-    const version = document.createElement('input');
-    version.type = 'hidden';
-    version.name = 'version';
-    version.value = data.version;
-    form.append(version);
-    if (profile && data.avatarUrl && $('[data-preview=avatarFile]', form)) {
+function applyFormData(form, fields, profile, data) {
+  for (const el of fields) {
+    if (el.name && el.type !== 'file' && Object.hasOwn(data, el.name)) el.value = data[el.name] ?? '';
+    el.disabled = false;
+  }
+  form.querySelector('[name=version]')?.remove();
+  const version = document.createElement('input');
+  version.type = 'hidden';
+  version.name = 'version';
+  version.value = data.version;
+  form.append(version);
+  if (profile) {
+    syncProfileSummary(data);
+    if (data.avatarUrl && $('[data-preview=avatarFile]', form)) {
       const avatar = $('[data-preview=avatarFile]', form);
       avatar.src = data.avatarUrl;
       avatar.hidden = false;
     }
+  }
+}
+
+export async function hydrateForms(force = false) {
+  const form = $('[data-form=profile],[data-form=policies]');
+  if (!form) return;
+  const profile = form.dataset.form === 'profile';
+  const fields = Array.from(form.elements);
+  const msg = $('.feedback', form);
+  const cached = !force ? (profile ? peekProfile() : policiesCache) : null;
+  if (cached && cached.version != null) {
+    applyFormData(form, fields, profile, cached);
+    msg.textContent = '';
+    if (!profile) {
+      request('policies.get', {})
+        .then((fresh) => {
+          if (!fresh || fresh.version == null) return;
+          policiesCache = fresh;
+          if (form.isConnected && JSON.stringify(fresh) !== JSON.stringify(cached)) {
+            applyFormData(form, fields, false, fresh);
+          }
+        })
+        .catch(() => {});
+    }
+    return;
+  }
+  fields.forEach((el) => (el.disabled = true));
+  msg.textContent = 'Loading…';
+  try {
+    const data = profile ? await getCachedProfile(force) : await request('policies.get', {});
+    if (!form.isConnected) return;
+    if (!data || data.version == null) throw new Error();
+    if (!profile) policiesCache = data;
+    applyFormData(form, fields, profile, data);
     msg.textContent = '';
   } catch {
     msg.textContent = 'Current values unavailable. ';
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.textContent = 'Retry';
-    retry.onclick = hydrateForms;
+    retry.onclick = () => hydrateForms(true);
     msg.append(retry);
   }
 }

@@ -2,7 +2,7 @@ import { canAppeal, changeRefund } from './rules.js';
 import { actions, modal, area as reason } from './ui.js';
 import { records } from './records.js';
 import { request } from './gateway.js';
-import { $, btn, forms, changes, esc, toast } from './ui.js';
+import { $, btn, forms, changes, esc, toast, paint, icon, expandableText } from './ui.js';
 import { empty, form, select, area, upload, panel, table } from './ui.js';
 export const tickets = () =>
   panel(
@@ -28,10 +28,48 @@ export function reviewForm() {
     'Submit review',
   );
 }
+let requestsCache = null;
+document.addEventListener('sessionchange', () => {
+  requestsCache = null;
+});
+
+const CASE_TONES = {
+  OPEN: 'warn', PENDING: 'warn', ESCALATED: 'warn', APPEALED: 'info',
+  RULED: 'info', RESOLVED: 'ok', APPROVED: 'ok', CLOSED: 'neutral', REJECTED: 'danger',
+};
+const humanLabel = (s) =>
+  String(s ?? '—')
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/^\w/, (c) => c.toUpperCase());
+
+function renderRequestsTable(rows) {
+  return table(
+    ['Event', 'Request', 'Status', 'Outcome', 'Next step'],
+    rows.map((r) => {
+      const st = String(r.status || '').toUpperCase();
+      return [
+        esc(r.title),
+        esc(humanLabel(r.type)),
+        `<span class="status-badge" data-tone="${CASE_TONES[st] || 'neutral'}">${esc(humanLabel(r.status))}</span>`,
+        expandableText(r.outcome, 'Case outcome', 52),
+        canAppeal(r) ? `<div class="cell-actions">${btn('Appeal', 'appeal', r.id)}</div>` : esc(r.nextOwner || '—'),
+      ];
+    }),
+    empty('No support requests yet', 'Submit a request below if you need help with an event or ticket.', 'life-buoy'),
+  );
+}
+
 export const disputes = () =>
-  panel('My requests', '<div id="requests" role="status">Sign in to see your requests.</div>') +
-  panel(
-    'Contact support',
+  `<section class="panel"><div class="table-toolbar smart-bar" data-dirty="false">
+      <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Search requests" placeholder="Search requests…"></div>
+      ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+      <span class="toolbar-meta" data-row-count></span>
+    </div>
+    <div id="requests" role="status">${requestsCache ? renderRequestsTable(requestsCache) : '<div class="cc-skel-table" aria-label="Loading requests"></div>'}</div></section>`;
+actions.openDisputeModal = () => {
+  const d = modal(
+    'New support request',
     form(
       'dispute',
       select('Request type', 'supportType', ['Report an event', 'Paid ticket refund', 'Report an attendee']) +
@@ -41,36 +79,49 @@ export const disputes = () =>
       'Send request',
     ),
   );
+  changes.supportType($('[name=supportType]', d));
+};
 export const ledger = (coin = false) =>
   panel(
-    coin ? '' : 'Transaction history',
-    select(
-      'Transaction type',
-      'ledgerType',
-      coin
+    coin ? 'Coin history' : 'Transaction history',
+    `<div class="table-toolbar smart-bar" data-dirty="false">
+      <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Filter transactions" placeholder="Search activity, account, date…"></div>
+      <select name="ledgerType" aria-label="Transaction type">${(coin
         ? ['All', 'Check in', 'Games', 'Achievements', 'Redeem']
-        : ['All', 'Add funds', 'Buy ticket', 'Escrow', 'Settlement', 'Withdraw', 'Ticket refund'],
-    ) + records(coin ? 'coins' : 'ledger', table(['Time', 'Transaction', 'Change', 'New balance'], [])),
+        : ['All', 'Add funds', 'Buy ticket', 'Escrow', 'Settlement', 'Withdraw', 'Ticket refund']
+      )
+        .map((t, i) => `<option value="${i}">${esc(t)}</option>`)
+        .join('')}</select>
+      ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+      <span class="toolbar-meta" data-row-count></span>
+    </div>` +
+      records(coin ? 'coins' : 'ledger', table(['Time', 'Transaction', 'Change', 'New balance'], [])),
   );
 
 const requestTypes = ['EVENT_REPORT', 'REFUND', 'ATTENDEE_REPORT'];
 let lookup;
-export async function mountRequests() {
+export async function mountRequests(force = false) {
   const root = $('#requests');
-  changes.supportType($('[name=supportType]'));
-  root.textContent = 'Loading requests…';
+  if (!root) return;
+  if ($('[name=supportType]')) changes.supportType($('[name=supportType]'));
+  const cached = !force && requestsCache;
+  if (cached) {
+    if (!root.querySelector('.table')) root.innerHTML = renderRequestsTable(cached);
+  } else {
+    root.innerHTML = '<div class="cc-skel-table" aria-label="Loading requests"></div>';
+  }
   try {
     const rows = await request('support.list', {});
-    root.innerHTML = table(
-      ['Event', 'Request', 'Status', 'Outcome', 'Next step'],
-      rows.map((r) => [
-        ...[r.title, r.type, r.status, r.outcome].map(esc),
-        canAppeal(r) ? btn('Appeal', 'appeal', r.id) : esc(r.nextOwner || '—'),
-      ]),
-      '<p>No support requests yet.</p>',
-    );
+    if (!root.isConnected) return;
+    const changed = !cached || JSON.stringify(rows) !== JSON.stringify(cached);
+    requestsCache = rows;
+    if (changed) {
+      root.innerHTML = renderRequestsTable(rows);
+      paint();
+      root.closest('.panel')?.querySelector('[data-table-filter]')?.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   } catch {
-    root.textContent = 'Could not load support requests.';
+    if (!cached && root.isConnected) root.textContent = 'Could not load support requests.';
   }
 }
 changes.supportType = async (select) => {
@@ -103,18 +154,24 @@ forms.dispute = async (f) => {
   const body = new FormData(f);
   body.set('supportType', requestTypes[f.elements.supportType.value]);
   button.disabled = f.elements.supportType.disabled = true;
+  button.dataset.busy = 'true';
   try {
     const result = await request('support.create', body);
     if (!result?.id) throw new Error();
-    if (!f.isConnected) return;
-    f.reset();
-    $('[data-preview]', f).hidden = true;
+    const dlg = f.closest('dialog');
+    if (dlg) dlg.close();
+    else if (f.isConnected) {
+      f.reset();
+      $('[data-preview]', f).hidden = true;
+    }
     toast('Request submitted.');
-    mountRequests();
+    requestsCache = null;
+    mountRequests(true);
   } catch {
     $('.feedback', f).textContent = 'Request not confirmed. Check your requests before sending again.';
     button.disabled = false;
   } finally {
+    delete button.dataset.busy;
     f.elements.supportType.disabled = false;
   }
 };
@@ -134,16 +191,20 @@ forms.appeal = async (f) => {
   const b = $('button[type=submit]', f);
   if (b.disabled) return;
   b.disabled = true;
+  b.dataset.busy = 'true';
   const data = new FormData(f);
   data.set('caseId', f.caseId);
   try {
     const r = await request('support.appeal', data);
     if (!r.id) throw Error();
     f.closest('dialog').close();
-    mountRequests();
+    requestsCache = null;
+    mountRequests(true);
     toast('Appeal submitted.');
   } catch {
     b.disabled = false;
     $('.feedback', f).textContent = 'Not confirmed. Check the ruling and 48-hour deadline.';
+  } finally {
+    delete b.dataset.busy;
   }
 };

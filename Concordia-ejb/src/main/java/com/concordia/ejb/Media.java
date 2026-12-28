@@ -53,16 +53,11 @@ public final class Media {
     }
 
     static HttpRequest.Builder request(URI uri) {
-        return HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(20))
-                .header("x-ms-version", "2023-11-03");
+        return HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(20));
     }
 
     private static HttpClient client() throws Exception {
-        return HttpClient.newBuilder()
-                .sslContext(Tls.context())
-                .connectTimeout(Duration.ofSeconds(8))
-                .build();
+        return Tls.httpClient();
     }
 
     public static byte[] publicImage(String name) throws Exception {
@@ -75,14 +70,12 @@ public final class Media {
 
     static byte[] download(HttpRequest.Builder builder) throws Exception {
         var request = builder.GET().build();
-        try (var client = client()) {
-            var response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (var stream = response.body()) {
-                Db.check(response.statusCode() == 200);
-                byte[] bytes = stream.readNBytes(3145729);
-                Db.check(bytes.length <= 3145728);
-                return bytes;
-            }
+        var response = client().send(request, HttpResponse.BodyHandlers.ofInputStream());
+        try (var stream = response.body()) {
+            Db.check(response.statusCode() == 200);
+            byte[] bytes = stream.readNBytes(10485761);
+            Db.check(bytes.length <= 10485760);
+            return bytes;
         }
     }
 
@@ -102,7 +95,7 @@ public final class Media {
         if (value.isBlank()) return null;
         Db.check(owner > 0);
         byte[] data = Base64.getDecoder().decode(value.substring(value.indexOf(',') + 1));
-        Db.check(data.length > 12 && data.length <= 3145728);
+        Db.check(data.length > 12 && data.length <= 10485760);
         String ext;
         if (data[0] == -1 && data[1] == -40 && data[2] == -1) ext = "jpeg";
         else if (data[0] == -119 && data[1] == 80 && data[2] == 78 && data[3] == 71) ext = "png";
@@ -121,8 +114,8 @@ public final class Media {
                         .header("If-None-Match", "*")
                         .PUT(HttpRequest.BodyPublishers.ofByteArray(data))
                         .build();
-        try (var client = client()) {
-            var response = client.send(request, HttpResponse.BodyHandlers.discarding());
+        try {
+            var response = client().send(request, HttpResponse.BodyHandlers.discarding());
             if (response.statusCode() != 201) {
                 // Never log the request URI, SAS or response body.
                 String code =

@@ -27,6 +27,7 @@ public class QtImageServlet extends HttpServlet {
         }
         res.setHeader("X-Content-Type-Options", "nosniff");
         res.setContentType("image/" + path.substring(path.lastIndexOf('.') + 1));
+        res.setContentLength(file.length);
         res.setHeader("Cache-Control", "public, max-age=3600");
         res.getOutputStream().write(file);
     }

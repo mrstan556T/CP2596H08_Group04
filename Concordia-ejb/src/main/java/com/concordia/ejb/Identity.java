@@ -62,11 +62,18 @@ final class Identity {
     }
 
     static boolean matches(String raw, String hash) throws Exception {
-        return hash.startsWith("pbkdf2-sha256-600000:")
-                && MessageDigest.isEqual(
-                        password(raw, hash).getBytes(StandardCharsets.UTF_8),
-                        hash.getBytes(StandardCharsets.UTF_8));
+        if (raw == null || raw.isEmpty() || hash == null || !hash.startsWith("pbkdf2-sha256-600000:"))
+            return false;
+        String[] parts = hash.split(":");
+        if (parts.length != 3) return false;
+        return MessageDigest.isEqual(
+                password(raw, hash).getBytes(StandardCharsets.UTF_8),
+                hash.getBytes(StandardCharsets.UTF_8));
     }
+
+    private static volatile Path cachedConfigPath;
+    private static volatile java.nio.file.attribute.FileTime cachedConfigMtime;
+    private static volatile Properties cachedConfig;
 
     static Properties config() throws Exception {
         String path = System.getenv("CONCORDIA_SERVICES");
@@ -79,12 +86,25 @@ final class Identity {
             if (!Files.isRegularFile(pointer)) return new Properties();
             path = Files.readString(pointer).strip();
         }
-        var p = new Properties();
-        if (Files.exists(Path.of(path)))
-            try (var reader = Files.newBufferedReader(Path.of(path))) {
+        Path file = Path.of(path);
+        if (!Files.isRegularFile(file)) return new Properties();
+        var mtime = Files.getLastModifiedTime(file);
+        if (cachedConfig != null
+                && file.equals(cachedConfigPath)
+                && mtime.equals(cachedConfigMtime)) return cachedConfig;
+        synchronized (Identity.class) {
+            if (cachedConfig != null
+                    && file.equals(cachedConfigPath)
+                    && mtime.equals(cachedConfigMtime)) return cachedConfig;
+            var p = new Properties();
+            try (var reader = Files.newBufferedReader(file)) {
                 p.load(reader);
             }
-        return p;
+            cachedConfigPath = file;
+            cachedConfigMtime = mtime;
+            cachedConfig = p;
+            return p;
+        }
     }
 
     static void mail(String to, String code) throws Exception {
@@ -228,7 +248,7 @@ final class Identity {
                         "UPDATE Users SET"
                             + " PasswordHash=?,AccountStatus=IIF(AccountStatus='PENDING','ACTIVE',AccountStatus),EmailVerifiedAt=COALESCE(EmailVerifiedAt,GETUTCDATE())"
                             + " WHERE UserID=?",
-                        password(db.input.getString("newPassword"), null),
+                        password(db.raw("newPassword"), null),
                         id);
                 db.update(
                         "UPDATE AuthChallenges SET ConsumedAt=GETUTCDATE() WHERE UserID=? AND"
@@ -256,13 +276,20 @@ final class Identity {
             check(
                     username.matches("[a-zA-Z0-9_.-]{3,50}")
                             && email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[a-zA-Z]{2,}"));
+            if (!db.one(
+                            "SELECT TOP 1 UserID id FROM Users WHERE Email=? OR Username=?",
+                            email,
+                            username)
+                    .isEmpty())
+                throw new Unavailable(
+                        "An account with this email or username already exists.");
             db.update(
                     "INSERT Users(Email,Username,FullName,PasswordHash,AccountStatus)"
                             + " VALUES(?,?,?,?,'PENDING')",
                     email,
                     username,
                     username,
-                    password(db.input.getString("password"), null));
+                    password(db.raw("password"), null));
             var user = db.one("SELECT " + FIELDS + " FROM Users WHERE Email=?", email);
             return send(db, user, "LOGIN", email, "");
         }
@@ -278,13 +305,14 @@ final class Identity {
             // Never send a reset to an arbitrary destination or expose account existence.
             if (!email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+[.][a-zA-Z]{2,}"))
                 return status("INVALID");
-            if ((!usable(user) && !invited(user)) || !email.contains("@"))
+            if ((!usable(user) && !invited(user))
+                    || !email.contains("@")
+                    || (!user.isEmpty() && role(user).equals("ADMIN")))
                 user = JsonValue.EMPTY_JSON_OBJECT;
             return send(db, user, "RESET", user.getString("email", email), "");
         }
         check(op.equals("auth.login"));
-        if (user.isEmpty()
-                || !matches(db.input.getString("currentPassword"), user.getString("hash")))
+        if (user.isEmpty() || !matches(db.raw("currentPassword"), user.getString("hash")))
             return status("INVALID");
         if (user.getString("state").equals("PENDING")
                 || usable(user) && !role(user).equals("MEMBER"))

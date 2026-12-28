@@ -27,13 +27,22 @@ export const toggle = (label, name, on = false, id = '') =>
   `<label class="toggle"><input type="checkbox" name="${name}" data-id="${esc(id)}" ${on ? 'checked' : ''}>${label}</label>`;
 export const badge = (t) => `<span class="badge">${t}</span>`;
 export const panel = (title, body, cls = '') =>
-  `<section class="panel ${cls}">${title ? `<h3>${title}</h3>` : ''}${body}</section>`;
+  `<section class="panel ${cls}">${title ? `<h2>${title}</h2>` : ''}${body}</section>`;
 export const tabs = (names, action, active) =>
   `<div class="row tabs">${names.map((n, i) => btn(n, action, i, active == i ? 'active' : '', `aria-pressed="${active == i}"`)).join('')}</div>`;
 export const table = (cols, rows, blank = '<p>No records yet.</p>') =>
   !rows.length
     ? `<div class="table table-blank">${blank}</div>`
-    : `<div class="table"><table><thead><tr>${cols.map((t) => `<th>${t}</th>`).join('')}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((t) => `<td>${t}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+    : (() => {
+        const numCols = cols.map((_, ci) =>
+          rows.some((r) => typeof r[ci] === 'string' && r[ci].includes('cell-num')),
+        );
+        return `<div class="table"><table><thead><tr>${cols
+          .map((t, ci) => `<th${numCols[ci] ? ' class="cell-num"' : ''}>${t}</th>`)
+          .join('')}</tr></thead><tbody>${rows
+          .map((row) => `<tr>${row.map((t) => `<td>${t}</td>`).join('')}</tr>`)
+          .join('')}</tbody></table></div>`;
+      })();
 export const stack = (body) => `<div class="stack">${body}</div>`;
 export function paint() {
   lucide.createIcons({ attrs: { 'stroke-width': 1.7 } });
@@ -44,37 +53,160 @@ export function modal(title, html, cls = '') {
   el.className = cls;
   el.setAttribute('aria-label', title);
   el.innerHTML = `<div class="modalbar"><h2>${title}</h2>${ib('x', 'Close', 'close')}</div><div class="body stack">${html}</div>`;
+  const isChat = /\btalk-panel\b/.test(cls);
+  const keepUntilClose = isChat || /\bauth\b/.test(cls);
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   el.addEventListener('close', () => {
     if (el.contains($('#toast'))) document.body.append($('#toast'));
     el.remove();
+    if (isChat && opener?.isConnected) opener.focus({ preventScroll: true });
   });
-  el.onclick = (e) => {
-    if (
-      e.target === el &&
-      (e.clientX < el.getBoundingClientRect().left ||
-        e.clientX > el.getBoundingClientRect().right ||
-        e.clientY < el.getBoundingClientRect().top ||
-        e.clientY > el.getBoundingClientRect().bottom)
-    )
-      el.close();
-  };
+  if (keepUntilClose) {
+    el.addEventListener('cancel', (e) => e.preventDefault());
+  } else {
+    el.onclick = (e) => {
+      if (
+        e.target === el &&
+        (e.clientX < el.getBoundingClientRect().left ||
+          e.clientX > el.getBoundingClientRect().right ||
+          e.clientY < el.getBoundingClientRect().top ||
+          e.clientY > el.getBoundingClientRect().bottom)
+      )
+        el.close();
+    };
+  }
   document.body.append(el);
   assignIds(el);
-  el.showModal();
+  if (isChat) el.show();
+  else el.showModal();
   paint();
   return el;
 }
+export const topModal = () => $$('dialog[open]:not(.talk-panel)').at(-1);
 export const topDialog = () => $$('dialog[open]').at(-1);
-export const close = () => topDialog()?.close();
+export const close = (_, b) => (b?.closest?.('dialog[open]') || topModal() || topDialog())?.close();
 actions.close = close;
+actions.inspectText = (_, b) => {
+  if (!b) return;
+  const full = b.dataset.full || '';
+  const d = modal(
+    b.dataset.title || 'Full details',
+    `<p class="full-text-body">${esc(full)}</p><div class="row">${btn(icon('copy', 14) + ' Copy', 'copyInspectText', '', 'outline')}</div>`,
+  );
+  const cp = $('[data-do=copyInspectText]', d);
+  if (cp) {
+    cp.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(full);
+        toast('Copied.');
+      } catch {
+        toast('Select the text to copy.');
+      }
+    };
+  }
+};
+export const expandableText = (text, title = 'Details', max = 56) => {
+  const raw = String(text ?? '').trim();
+  if (!raw) return '—';
+  if (raw.length <= max) return esc(raw);
+  const shortVal = raw.slice(0, max - 2).trimEnd() + '…';
+  return `<div class="cell-expand-wrap"><span>${esc(shortVal)}</span><button type="button" class="cell-expand-btn" data-do="inspectText" data-title="${esc(title)}" data-full="${esc(raw)}">Details</button></div>`;
+};
+export const segTabs = (groupId, labels, activeIndex = 0) =>
+  `<div class="seg-tabs" role="tablist" data-tab-group="${esc(groupId)}">${labels
+    .map(
+      (label, i) =>
+        `<button type="button" role="tab" data-do="segTab" data-id="${esc(groupId)}:${i}" aria-selected="${i === activeIndex}" aria-pressed="${i === activeIndex}">${esc(label)}</button>`,
+    )
+    .join('')}</div>`;
+actions.segTab = (id) => {
+  const [groupId, rawIdx] = String(id || '').split(':');
+  const idx = Number(rawIdx);
+  if (!groupId || !Number.isInteger(idx)) return;
+  for (const b of $$(`[data-tab-group="${groupId}"] [role="tab"]`)) {
+    const active = b.dataset.id === `${groupId}:${idx}`;
+    b.setAttribute('aria-selected', String(active));
+    b.setAttribute('aria-pressed', String(active));
+  }
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const p of $$(`[data-tab-panel="${groupId}"]`)) {
+    const show = Number(p.dataset.tabIndex) === idx;
+    p.hidden = !show;
+    if (show && !reduce) {
+      p.classList.remove('cc-enter');
+      void p.offsetWidth;
+      p.classList.add('cc-enter');
+    }
+  }
+};
+function syncToolbarState(bar) {
+  if (!bar) return;
+  const dirty = $$('input,select', bar).some((el) =>
+    el.tagName === 'SELECT' ? el.selectedIndex > 0 : el.value.trim().length > 0,
+  );
+  bar.dataset.dirty = String(dirty);
+}
+function applyLocalTableFilter(bar) {
+  const input = $('[data-table-filter]', bar);
+  const panelEl = bar.closest('.panel');
+  if (!panelEl) return;
+  const rows = $$('tbody tr', panelEl);
+  const q = (input?.value || '').trim().toLowerCase();
+  let visible = 0;
+  for (const tr of rows) {
+    const match = !q || tr.textContent.toLowerCase().includes(q);
+    tr.hidden = !match;
+    if (match) visible++;
+  }
+  const counter = $('[data-row-count]', bar);
+  if (counter) {
+    counter.textContent = rows.length
+      ? q
+        ? `${visible} of ${rows.length} shown`
+        : `${rows.length} ${rows.length === 1 ? 'record' : 'records'}`
+      : '';
+  }
+}
+document.addEventListener('input', (e) => {
+  const bar = e.target.closest?.('.table-toolbar');
+  if (!bar) return;
+  syncToolbarState(bar);
+  if (e.target.matches('[data-table-filter]')) applyLocalTableFilter(bar);
+});
+document.addEventListener('change', (e) => {
+  const bar = e.target.closest?.('.table-toolbar');
+  if (bar) syncToolbarState(bar);
+});
+actions.clearToolbar = (_, button) => {
+  const bar = button?.closest('.table-toolbar');
+  if (!bar) return;
+  let lastSearch = null;
+  let lastSelect = null;
+  for (const el of $$('input,select', bar)) {
+    if (el.tagName === 'SELECT') {
+      el.selectedIndex = 0;
+      lastSelect = el;
+    } else {
+      el.value = '';
+      if (el.type === 'search') lastSearch = el;
+      else el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  syncToolbarState(bar);
+  applyLocalTableFilter(bar);
+  if (lastSelect) lastSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  if (lastSearch && !lastSearch.matches('[data-table-filter]')) lastSearch.dispatchEvent(new Event('input', { bubbles: true }));
+};
 let timer;
 export function toast(message) {
   const t = $('#toast');
-  (topDialog() || document.body).append(t);
+  (topModal() || document.body).append(t);
   t.textContent = message;
+  t.title = 'Click to dismiss';
+  t.onclick = () => t.classList.remove('show');
   t.classList.add('show');
   clearTimeout(timer);
-  timer = setTimeout(() => t.classList.remove('show'), 3000);
+  timer = setTimeout(() => t.classList.remove('show'), 2800);
 }
 export function wire() {
   document.addEventListener('click', (e) => {
@@ -217,6 +349,6 @@ export function assignIds(root = document) {
 }
 
 // Internal pages share the same heading hierarchy and seasonal cover.
-export function pageHeader(title, description, controls = '') {
-  return `<header class="desk-title"><div><h1>${esc(title)}</h1><p>${esc(description)}</p></div>${controls ? `<div class="row">${controls}</div>` : ''}</header>`;
+export function pageHeader(title, description, controls = '', crumb = '') {
+  return `<header class="desk-title"><div>${crumb ? `<span class="page-crumb">${esc(crumb)}</span>` : ''}<h1>${esc(title)}</h1><p>${esc(description)}</p></div>${controls ? `<div class="row">${controls}</div>` : ''}</header>`;
 }

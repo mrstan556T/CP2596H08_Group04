@@ -1,5 +1,5 @@
 import { request } from './gateway.js';
-import { signedIn } from './auth.js';
+import { signedIn, isStaff } from './auth.js';
 import { modal, area, form, forms, field, actions, $$, toast, icon, btn } from './ui.js';
 let notes = new Map();
 export function replaceFavorites(rows) {
@@ -8,6 +8,7 @@ export function replaceFavorites(rows) {
 const read = () => new Set(notes.keys());
 export const bookmarked = (id) => read().has(String(id));
 export function bookmark(event) {
+  if (isStaff()) return '';
   const saved = bookmarked(event.id);
   return btn(
     icon('bookmark', 19),
@@ -27,6 +28,7 @@ function sync() {
   document.dispatchEvent(new Event('savedchange'));
 }
 actions.bookmark = async (id) => {
+  if (isStaff()) return;
   if (!signedIn()) return actions.auth('login');
   try {
     const saved = !bookmarked(id);

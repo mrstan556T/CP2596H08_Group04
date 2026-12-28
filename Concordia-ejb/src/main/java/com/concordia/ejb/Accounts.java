@@ -100,7 +100,7 @@ FROM Disputes d WHERE d.DisputeID=? AND ((?='ADMIN' AND d.Status IN ('ESCALATED'
                 return json("auditId", log.getInt("id"), "scope", "AGGREGATE");
             case "accounts.invite":
                 d.allow("ADMIN");
-                String address = d.required("email", 100);
+                String address = d.required("email", 100).toLowerCase(Locale.ROOT);
                 check(
                         address.matches("[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]+")
                                 && d.s("username").matches("[a-zA-Z0-9_.-]{3,50}"));
@@ -123,26 +123,30 @@ FROM Disputes d WHERE d.DisputeID=? AND ((?='ADMIN' AND d.Status IN ('ESCALATED'
                 int rid = d.id("id");
                 int count =
                         switch (d.s("action")) {
-                            case "editReview" ->
-                                    d.update(
-                                            "UPDATE EventReviews SET"
-                                                + " Rating=?,Comment=?,EditedAt=GETUTCDATE() WHERE"
-                                                + " ReviewID=? AND AttendeeID=? AND"
-                                                + " CreatedAt>DATEADD(day,-7,GETUTCDATE()) AND"
-                                                + " HiddenReason IS NULL",
-                                            d.id("rating"),
-                                            d.s("comment"),
-                                            rid,
-                                            uid);
-                            case "replyReview" ->
-                                    d.update(
-                                            "UPDATE r SET HostReply=? FROM EventReviews r JOIN"
-                                                + " Events e ON e.EventID=r.EventID WHERE"
-                                                + " r.ReviewID=? AND e.HostID=? AND r.HostReply IS"
-                                                + " NULL",
-                                            d.required("message", 500),
-                                            rid,
-                                            uid);
+                            case "editReview" -> {
+                                d.allow("MEMBER");
+                                yield d.update(
+                                        "UPDATE EventReviews SET"
+                                            + " Rating=?,Comment=?,EditedAt=GETUTCDATE() WHERE"
+                                            + " ReviewID=? AND AttendeeID=? AND"
+                                            + " CreatedAt>DATEADD(day,-7,GETUTCDATE()) AND"
+                                            + " HiddenReason IS NULL",
+                                        d.range("rating", 1, 5),
+                                        d.s("comment"),
+                                        rid,
+                                        uid);
+                            }
+                            case "replyReview" -> {
+                                d.allow("MEMBER");
+                                yield d.update(
+                                        "UPDATE r SET HostReply=? FROM EventReviews r JOIN"
+                                            + " Events e ON e.EventID=r.EventID WHERE"
+                                            + " r.ReviewID=? AND e.HostID=? AND r.HostReply IS"
+                                            + " NULL",
+                                        d.required("message", 500),
+                                        rid,
+                                        uid);
+                            }
                             case "hideReview" -> {
                                 d.allow("MODERATOR");
                                 yield d.update(
@@ -171,32 +175,37 @@ CONVERT(bit,IIF(AccountStatus='RESTRICTED',1,0)) restricted FROM Users WHERE Use
 """,
                         uid);
             case "profile.update":
-                check(d.s("username").matches("[a-zA-Z0-9_.-]{3,50}"));
+                String newName = d.required("fullName", 100);
+                String newUsername = d.s("username");
+                check(newUsername.matches("[a-zA-Z0-9_.-]{3,50}"));
+                if (!d.one(
+                                "SELECT TOP 1 UserID id FROM Users WHERE Username=? AND UserID<>?",
+                                newUsername,
+                                uid)
+                        .isEmpty())
+                    throw new Unavailable("That username is already taken.");
                 d.update(
                         "UPDATE Users SET FullName=?,Username=?,AvatarUrl=COALESCE(?,AvatarUrl)"
                                 + " WHERE UserID=?",
-                        d.required("fullName", 100),
-                        d.s("username"),
+                        newName,
+                        newUsername,
                         Media.avatar(d.s("avatarFile"), uid),
                         uid);
                 return status("SAVED");
             case "profile.passwordChallenge":
-                check(
-                        Identity.matches(
-                                d.input.getString("currentPassword"), user.getString("hash")));
+                check(Identity.matches(d.raw("currentPassword"), user.getString("hash")));
                 return Identity.send(
                         d,
                         user,
                         "PASSWORD",
                         user.getString("email"),
-                        json("hash", Identity.password(d.input.getString("newPassword"), null))
-                                .toString());
+                        json("hash", Identity.password(d.raw("newPassword"), null)).toString());
             case "profile.contactChallenge":
-                check(
-                        Identity.matches(
-                                d.input.getString("currentPassword"), user.getString("hash")));
+                check(Identity.matches(d.raw("currentPassword"), user.getString("hash")));
                 String email =
-                        d.s("email").isBlank() ? user.getString("email") : d.required("email", 100);
+                        d.s("email").isBlank()
+                                ? user.getString("email")
+                                : d.required("email", 100).toLowerCase(Locale.ROOT);
                 check(
                         email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[a-zA-Z]{2,}")
                                 && d.s("phone").matches("[+0-9 ]{0,20}"));
@@ -431,53 +440,61 @@ AND NOT EXISTS(SELECT 1 FROM MoneyOperations WHERE TicketID=t.TicketID AND Statu
                 d.allow("MEMBER");
                 int target = d.id("target");
                 String type = d.s("supportType");
+                check(
+                        Set.of("EVENT_REPORT", "ATTENDEE_REPORT", "SERVICE_REPORT", "REFUND")
+                                .contains(type));
+                String reasonText = d.required("reason", 500);
                 String evidence = Media.evidence(d.s("evidenceFile"), uid);
                 d.one("SELECT UserID id FROM Users WITH(UPDLOCK) WHERE UserID=?", uid);
-                int changed =
+                var created =
                         switch (type) {
                             case "EVENT_REPORT" ->
-                                    d.update(
+                                    d.one(
                                             "INSERT"
                                                 + " Disputes(EventID,ReporterID,DisputeType,Reason,Status,HoldScope,EvidenceUrl)"
+                                                + " OUTPUT INSERTED.DisputeID id"
                                                 + " SELECT"
                                                 + " EventID,?,'EVENT_REPORT',?,'OPEN','NONE',? FROM"
                                                 + " Events WHERE EventID=? AND"
                                                 + " ReviewStatus='APPROVED' AND HostID<>?",
                                             uid,
-                                            d.required("reason", 500),
+                                            reasonText,
                                             evidence,
                                             target,
                                             uid);
                             case "ATTENDEE_REPORT" ->
-                                    d.update(
+                                    d.one(
                                             "INSERT"
                                                 + " Disputes(EventID,TicketID,ReporterID,TargetUserID,DisputeType,Reason,Status,HoldScope,EvidenceUrl)"
+                                                + " OUTPUT INSERTED.DisputeID id"
                                                 + " SELECT"
                                                 + " e.EventID,t.TicketID,?,t.AttendeeID,'HOST_REPORT_ATTENDEE',?,'OPEN','NONE',?"
                                                 + " FROM Tickets t JOIN Events e ON"
                                                 + " e.EventID=t.EventID WHERE t.TicketID=? AND"
                                                 + " e.HostID=? AND t.AdmissionStatus='ADMITTED'",
                                             uid,
-                                            d.required("reason", 500),
+                                            reasonText,
                                             evidence,
                                             target,
                                             uid);
                             case "SERVICE_REPORT" ->
-                                    d.update(
+                                    d.one(
                                             """
     INSERT Disputes(EventID,TicketID,ReporterID,DisputeType,Reason,Status,HoldScope,EvidenceUrl)
+    OUTPUT INSERTED.DisputeID id
     SELECT EventID,TicketID,?,'SERVICE_REPORT',?,'OPEN','NONE',? FROM Tickets
     WHERE TicketID=? AND AttendeeID=? AND AdmissionStatus IN ('VALID','ADMITTED','NO_SHOW')
 """,
                                             uid,
-                                            d.required("reason", 500),
+                                            reasonText,
                                             evidence,
                                             target,
                                             uid);
                             case "REFUND" ->
-                                    d.update(
+                                    d.one(
                                             """
 INSERT Disputes(EventID,TicketID,ReporterID,DisputeType,Reason,Status,HoldScope,EvidenceUrl)
+OUTPUT INSERTED.DisputeID id
 SELECT t.EventID,t.TicketID,?,'PAID_REFUND',?,
    IIF(e.ClaimDeadline<=SYSUTCDATETIME() OR t.ReleasedNet>0,'ESCALATED','OPEN'),'TICKET',?
 FROM Tickets t WITH(UPDLOCK,HOLDLOCK) JOIN Bookings b ON t.BookingID=b.BookingID JOIN Events e ON t.EventID=e.EventID
@@ -486,17 +503,14 @@ AND NOT EXISTS(SELECT 1 FROM MoneyOperations WHERE TicketID=t.TicketID AND Statu
 AND NOT EXISTS(SELECT 1 FROM Disputes x WHERE x.TicketID=t.TicketID AND x.DisputeType='PAID_REFUND')
 """,
                                             uid,
-                                            d.required("reason", 500),
+                                            reasonText,
                                             evidence,
                                             target,
                                             uid);
-                            default -> 0;
+                            default -> JsonValue.EMPTY_JSON_OBJECT;
                         };
-                check(changed == 1);
-                return d.one(
-                        "SELECT TOP 1 DisputeID id FROM Disputes WHERE ReporterID=? ORDER BY"
-                                + " DisputeID DESC",
-                        uid);
+                check(!created.isEmpty());
+                return created;
             case "support.appeal":
                 d.allow("MEMBER");
                 check(
@@ -529,7 +543,7 @@ INSERT EventReviews(EventID,AttendeeID,TicketID,Rating,Comment)
 SELECT t.EventID,t.AttendeeID,t.TicketID,?,? FROM Tickets t JOIN Events e ON t.EventID=e.EventID
 WHERE t.TicketID=? AND t.AttendeeID=? AND t.AdmissionStatus='ADMITTED' AND e.Lifecycle='COMPLETED' AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE ActionType='FRAUD' AND TargetEntity='Tickets' AND TargetID=t.TicketID)
 """,
-                                        d.id("rating"),
+                                        d.range("rating", 1, 5),
                                         d.s("comment"),
                                         d.id("ticketId"),
                                         uid)

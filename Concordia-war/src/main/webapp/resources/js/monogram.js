@@ -81,8 +81,8 @@ export function sculpture(canvas) {
   gl.useProgram(program);
   const vertices = [],
     indices = [],
-    slices = 148,
-    steps = 84;
+    slices = 96,
+    steps = 48;
   for (const side of [-1, 1]) {
     for (let i = 0; i <= slices; i++)
       for (let j = 0; j <= steps; j++) {
@@ -122,7 +122,7 @@ export function mountMonogram(container) {
   const canvas = container.querySelector('canvas');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   if (motion.matches || navigator.connection?.saveData) return;
-  const width = Math.min(1280, Math.round(canvas.clientWidth * Math.min(2, devicePixelRatio)));
+  const width = Math.min(760, Math.round(canvas.clientWidth * Math.min(1.5, devicePixelRatio)));
   canvas.width = width;
   canvas.height = Math.round((width * 1.76) / 2.25);
   const draw = sculpture(canvas);
@@ -134,23 +134,42 @@ export function mountMonogram(container) {
     frame = 0,
     last = 0,
     time = 0,
-    visible = false;
+    visible = false,
+    scrolling = false,
+    scrollTimer = 0;
   function animate(now) {
     frame = 0;
     if (!container.isConnected) return dispose();
-    if (!visible || motion.matches || document.hidden || document.querySelector('dialog[open]')) return;
+    if (
+      !visible ||
+      scrolling ||
+      motion.matches ||
+      document.hidden ||
+      document.querySelector('dialog[open]:not(.talk-panel)')
+    )
+      return;
     frame = requestAnimationFrame(animate);
-    const dt = Math.min(64, now - last);
-    if (dt < 31) return;
+    if (last && now - last < 15) return;
+    const dt = last ? Math.min(0.05, (now - last) / 1000) : 1 / 60;
     last = now;
-    time += dt * 0.00068;
-    x += (targetX - x) * 0.14;
-    y += (targetY - y) * 0.14;
+    time += dt * 0.72;
+    const ease = 1 - Math.exp(-5.4 * dt);
+    x += (targetX - x) * ease;
+    y += (targetY - y) * ease;
     draw(x, y, time);
     if (!canvas.hasAttribute('data-live')) {
       canvas.dataset.live = '';
       canvas.style.opacity = '1';
     }
+  }
+  function onScroll() {
+    scrolling = true;
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(() => {
+      scrolling = false;
+      last = 0;
+      refresh();
+    }, 110);
   }
   function still() {
     canvas.removeAttribute('data-live');
@@ -159,10 +178,12 @@ export function mountMonogram(container) {
   function refresh() {
     if (!container.isConnected) return dispose();
     if (motion.matches) still();
-    if (!frame) frame = requestAnimationFrame(animate);
+    if (!frame && !scrolling) frame = requestAnimationFrame(animate);
   }
   function dispose() {
     cancelAnimationFrame(frame);
+    clearTimeout(scrollTimer);
+    window.removeEventListener('scroll', onScroll);
     observer.disconnect();
     dialogs.disconnect();
     document.removeEventListener('visibilitychange', refresh);
@@ -171,6 +192,8 @@ export function mountMonogram(container) {
     still();
     canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext();
   }
+
+  window.addEventListener('scroll', onScroll, { passive: true });
 
   const observer = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;

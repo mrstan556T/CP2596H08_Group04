@@ -1,5 +1,14 @@
 import { request } from './gateway.js';
-import { icon, actions, btn, $, modal, esc, table, paint, toast, field, changes } from './ui.js';
+import { getCachedRewards, peekRewards } from './home-sections.js';
+import { icon, actions, btn, $, modal, esc, table, paint, toast, field, changes, empty } from './ui.js';
+
+let progressCache = null;
+document.addEventListener('sessionchange', () => {
+  progressCache = null;
+});
+document.addEventListener('rewardschange', () => {
+  progressCache = null;
+});
 
 const units = (n) => Number.isSafeInteger(n) && n >= 0;
 actions.attendance = async (_, b) => {
@@ -18,17 +27,13 @@ actions.attendance = async (_, b) => {
     b.disabled = false;
   }
 };
-export async function mountRewards() {
-  const root = $('#reward-stock');
-  if (!root) return;
-  try {
-    const r = await request('rewards.inventory', {});
-    if (!root.isConnected) return;
-    if (!units(r.balance) || !Array.isArray(r.offers) || !Array.isArray(r.vouchers)) throw new Error();
-    const offers = r.offers.filter(
-      (o) => o.id && units(o.cost) && o.stock >= 0 && (!o.expiresAt || Date.parse(o.expiresAt) > Date.now()),
-    );
-    root.innerHTML = `<div class="reward-summary"><h3><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</h3><a href="#/member/games">Earn more ${icon('arrow-right', 16)}</a></div>
+function renderRewards(root, r) {
+  if (!root?.isConnected) return;
+  if (!units(r?.balance) || !Array.isArray(r?.offers) || !Array.isArray(r?.vouchers)) throw new Error();
+  const offers = r.offers.filter(
+    (o) => o.id && units(o.cost) && o.stock >= 0 && (!o.expiresAt || Date.parse(o.expiresAt) > Date.now()),
+  );
+  root.innerHTML = `<div class="reward-summary"><h2><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</h2><a href="#/member/games">Earn more ${icon('arrow-right', 16)}</a></div>
  <div class="offer-board">${
    offers
      .map(
@@ -37,33 +42,54 @@ export async function mountRewards() {
  <h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p>
  <div><strong>${o.cost} coins</strong>${o.stock === 0 ? 'Out of stock' : o.cost > r.balance ? `<a href="#/member/games">Earn ${o.cost - r.balance} more</a>` : btn('Redeem', 'redeemOffer', i, 'primary')}</div></article>`,
      )
-     .join('') || '<p>No more offers available right now.</p>'
+     .join('') ||
+   empty('No offers available right now', 'Earn coins in mini-games and check back when new vouchers go live.', 'gift')
  }</div>`;
-    paint();
-    root
-      .querySelectorAll('[data-do=redeemOffer]')
-      .forEach((b) => (b.onclick = () => redeem(offers[b.dataset.id], r.balance)));
-    const list = $('#voucher-list');
+  paint();
+  root
+    .querySelectorAll('[data-do=redeemOffer]')
+    .forEach((b) => (b.onclick = () => redeem(offers[b.dataset.id], r.balance)));
+  const list = $('#voucher-list');
 
-    const show = () => {
-      list.innerHTML = table(
-        ['Code', 'Offer', 'Status'],
-        r.vouchers
-          .filter(
-            (v) =>
-              !+$('#voucher-filter select').value ||
-              v.status === ['', 'UNUSED', 'ON_HOLD', 'USED', 'EXPIRED'][+$('#voucher-filter select').value],
-          )
-          .map((v) => [esc(v.code), esc(v.name), esc(v.status).replaceAll('_', ' ')]),
-      );
-    };
-    changes.voucherStatus = show;
-    show();
+  const tone = (s) => (s === 'UNUSED' ? 'ok' : s === 'ON_HOLD' ? 'warn' : 'neutral');
+  const show = () => {
+    list.innerHTML = table(
+      ['Code', 'Offer', 'Status'],
+      r.vouchers
+        .filter(
+          (v) =>
+            !+$('#voucher-filter select').value ||
+            v.status === ['', 'UNUSED', 'ON_HOLD', 'USED', 'EXPIRED'][+$('#voucher-filter select').value],
+        )
+        .map((v) => [
+          esc(v.code),
+          esc(v.name),
+          `<span class="status-badge" data-tone="${tone(v.status)}">${esc(v.status).replaceAll('_', ' ')}</span>`,
+        ]),
+    );
+  };
+  changes.voucherStatus = show;
+  show();
+}
+export async function mountRewards(force = false) {
+  const root = $('#reward-stock');
+  if (!root) return;
+  const cached = !force && peekRewards();
+  if (cached) {
+    try {
+      renderRewards(root, cached);
+    } catch {}
+  }
+  try {
+    const r = await getCachedRewards(force);
+    if (!root.isConnected) return;
+    if (!cached || JSON.stringify(r) !== JSON.stringify(cached)) renderRewards(root, r);
   } catch {
-    if (root.isConnected) root.innerHTML = '<p>Unable to load rewards.</p>' + btn('Retry', 'reloadRewards');
+    if (!cached && root.isConnected)
+      root.innerHTML = '<p>Unable to load rewards.</p>' + btn('Retry', 'reloadRewards');
   }
 }
-actions.reloadRewards = mountRewards;
+actions.reloadRewards = () => mountRewards(true);
 function redeem(o, balance) {
   const d = modal(
     'Redeem offer',
@@ -321,31 +347,53 @@ function crossword(questions) {
       ),
   };
 }
+function applyAchievements(root, rows) {
+  if (!root?.isConnected) return;
+  const statusSlot = $('#achievements-status', root);
+  if (!Array.isArray(rows) || !rows.length) {
+    root.querySelectorAll('.milestone span').forEach((el) => (el.textContent = 'Not active yet'));
+    if (statusSlot) {
+      statusSlot.innerHTML =
+        '<p class="panel achievements-notice" role="status">Attendance milestones have not been published by moderators yet. Your check-ins will count here once tiers go live.</p>';
+    }
+    return;
+  }
+  if (statusSlot) statusSlot.innerHTML = '';
+  for (const item of root.querySelectorAll('.milestone')) {
+    const r = rows.find(
+      (row) => row.branch === item.dataset.branch && row.tier === item.querySelector('b').textContent,
+    );
+    if (r && units(r.count) && units(r.target) && r.target > 0) {
+      const meter = $('progress', item);
+      meter.max = r.target;
+      meter.value = Math.min(r.target, r.count);
+      if (units(r.rewardCoins)) {
+        const note = $('small', item);
+        note.hidden = false;
+        note.textContent =
+          r.rewardCoins + ' coins' + (units(r.bonus) ? ' · +' + r.bonus + ' daily game bonus' : '');
+      }
+      const unlocked = r.earned || r.count >= r.target;
+      $('span', item).innerHTML = unlocked
+        ? `${r.count} / ${r.target} events <em class="status-badge" data-tone="ok">Unlocked</em>`
+        : `${r.count} / ${r.target} events`;
+    } else {
+      $('span', item).textContent = 'Not active yet';
+    }
+  }
+}
+
 export async function mountAchievements() {
   const root = $('.page-achievements');
   if (!root) return;
+  if (progressCache) applyAchievements(root, progressCache);
   try {
     const rows = await request('rewards.progress', {});
     if (!root.isConnected) return;
-    for (const item of root.querySelectorAll('.milestone')) {
-      const r = rows.find(
-        (row) => row.branch === item.dataset.branch && row.tier === item.querySelector('b').textContent,
-      );
-      if (r && units(r.count) && units(r.target) && r.target > 0) {
-        const meter = $('progress', item);
-        meter.max = r.target;
-        meter.value = Math.min(r.target, r.count);
-        if (units(r.rewardCoins)) {
-          const note = $('small', item);
-          note.hidden = false;
-          note.textContent =
-            r.rewardCoins + ' coins' + (units(r.bonus) ? ' · +' + r.bonus + ' daily game bonus' : '');
-        }
-        $('span', item).textContent = r.count + ' / ' + r.target + (r.earned ? ' · Earned' : '');
-      }
-    }
+    progressCache = Array.isArray(rows) ? rows : [];
+    applyAchievements(root, progressCache);
   } catch {
-    if (root.isConnected)
+    if (!progressCache && root.isConnected)
       root.querySelectorAll('.milestone span').forEach((el) => (el.textContent = 'Unavailable'));
   }
 }

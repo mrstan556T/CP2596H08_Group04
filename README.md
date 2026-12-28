@@ -1,110 +1,182 @@
-# Concordia · Jakarta EE 11
+# CONCORDIA — Smart Event Platform
 
-Mở thư mục chứa `pom.xml` bằng Apache NetBeans. Chọn JDK 21 và GlassFish 8 Full Platform. Dự án dùng Maven 3.9 và mã nguồn UTF-8.
+Nền tảng quản lý sự kiện trực tiếp đơn phiên được phát triển bởi nhóm **CP2596H08_Group 04** (CUSC / Aptech) trên **Jakarta EE 11**, **JDK 21**, **Maven 3.9**, **GlassFish 8 Full Platform**, **Azure SQL (`concordiaDB`)**, **Azure Blob Storage (Private)** và **Gemini REST API**.
 
-## Chạy nhanh trên Windows
+> **Lưu ý đồ án:** Mọi số dư ví, giao dịch mua vé, ký quỹ, hoàn tiền và rút tiền trong hệ thống sử dụng **USD mô phỏng (Simulated USD)** để kiểm thử nghiệp vụ tài chính. Không nạp tiền thật và không nhập thông tin ngân hàng thật.
 
-Từ thư mục chứa `pom.xml`, mở PowerShell và chạy
+---
+
+## 1. Tổng quan công nghệ
+
+| Thành phần | Công nghệ / Phiên bản |
+| --- | --- |
+| **Runtime & Build** | Java 21 (JDK 21), Apache Maven 3.9 (Multi-module EAR) |
+| **Application Server** | Eclipse GlassFish 8 Full Platform (HTTP `18380`, Admin `18348`) |
+| **Backend** | Jakarta EE 11 (Stateless EJB, JTA, Servlet, Facelets, JPA/JDBC) |
+| **Frontend** | JSF shell (`UI_QT_Layout.xhtml`), ES6 Modules, CSS Design System |
+| **Database** | Azure SQL Database `concordiaDB` (`EngineEdition = 5`, **25 bảng**) |
+| **Object Storage** | Azure Blob Storage (container Private + SAS phía server) |
+| **Email & AI** | Gmail SMTP (`587` STARTTLS) cho OTP 6 số, Gemini REST API |
+
+---
+
+## 2. Phạm vi nghiệp vụ & Vai trò (Forms 01–12 · H08)
+
+Hệ thống đáp ứng trọn bộ **19 Use Cases (`UC-01` → `UC-19`)**, **25 bảng dữ liệu** (22 bảng lõi + 3 bảng mở rộng `EventOptions`, `RegistrationRequests`, `NotificationPreferences`) và **26 test case nghiệm thu (`TC-01` → `TC-26`)**:
+
+| Vai trò | Phạm vi chính |
+| --- | --- |
+| **Guest** | Xem trang chủ, khám phá/lọc sự kiện đã duyệt tại Cần Thơ, xem chi tiết & đánh giá xác minh, đăng ký/đăng nhập chung và khôi phục mật khẩu qua OTP. |
+| **Member** *(vai trò kép Attendee & Host)* | Đặt vé cá nhân/nhóm với mã QR riêng, hủy vé hoàn tiền theo bậc chính sách, lưu yêu thích & cài nhắc lịch, ví 3 ngăn (`Available`, `Escrow`, `PendingPayout`), **Host Studio** (tạo/chỉnh sửa sự kiện, Poster Studio, quản lý khách & Helper tạm thời, điểm danh QR/thủ công, báo cáo), điểm danh ngày & 3 mini-game, thành tựu 2 nhánh, đổi voucher, khiếu nại & kháng nghị 48 giờ, trợ lý AI đọc-duy-nhất (`UC-12`). |
+| **Moderator** | Kiểm duyệt sự kiện & đề xuất đổi lịch/địa điểm, quản lý danh mục, xác minh điểm danh quá hạn, xử lý tranh chấp & chuyển cấp, quản trị mốc thành tựu / kho voucher / Game Studio, thống kê kiểm duyệt, xem trước trang công khai ở chế độ **Read-only Preview**. |
+| **Platform Management** *(`ADMIN`)* | Tổng quan & biểu đồ doanh thu/phí, quản trị tài khoản, xác minh Paid Host & mời Moderator, giải ngân lô Escrow sau hạn bảo vệ 24 giờ, cấp vốn & đối soát quỹ dự phòng hoàn tiền (`REFUND_RESERVE`), duyệt/đối soát rút tiền, quản lý phiên bản chính sách (`PolicyVersions`), tra cứu `AuditLogs`, xem trước trang công khai **Read-only Preview**. |
+
+---
+
+## 3. Kiến trúc & Cấu trúc thư mục
+
+```text
+CP2596H08_Group04/
+├── pom.xml                        # Parent POM (JDK 21, UTF-8, 3 modules)
+├── run.cmd                        # Script 1 chạm: build, cấu hình domain, deploy & mở web
+├── config/
+│   ├── database.example.properties
+│   └── services.example.properties
+├── Concordia-ejb/                 # Tầng EJB & nghiệp vụ (JTA + JDBC Azure SQL)
+│   └── src/main/java/com/concordia/ejb/
+│       ├── QtApplication.java     # Biên JTA, xác thực phiên và điều phối operation
+│       ├── Identity.java          # PBKDF2-SHA256 (600k), OTP 6 số, SMTP, config cache
+│       ├── Accounts.java          # Hồ sơ, bảo mật, yêu thích, đánh giá, khiếu nại, chính sách
+│       ├── Events.java            # Catalog công khai, kiểm duyệt, Host Studio, Helper
+│       ├── EventChanges.java      # Đổi lịch/hoãn/hủy sự kiện & phát thông báo đồng bộ
+│       ├── Booking.java           # Đặt vé cá nhân/nhóm, check-in QR, ví & hủy vé
+│       ├── Finance.java           # Giải ngân lô Escrow, quỹ dự phòng hoàn tiền, rút tiền
+│       ├── Refunds.java           # Waterfall hoàn tiền (Escrow → Platform → Reserve) & đối soát
+│       ├── Rewards.java           # Điểm danh ngày (GMT+7), xu, thành tựu, voucher, mini-game
+│       ├── Records.java           # Danh sách quản trị theo quyền & quyết định trạng thái
+│       ├── Reports.java           # Báo cáo tổng hợp & biểu đồ theo vai trò
+│       ├── Assistant.java         # Trợ lý AI đọc-duy-nhất (UC-12), gợi ý mô tả & tạo câu hỏi
+│       ├── Media.java             # Lưu/đọc ảnh qua Azure Blob Private (SAS server-side)
+│       ├── Db.java                # Kết nối Azure SQL (xác minh concordiaDB), SQL helpers
+│       ├── Tls.java               # Cache SSLContext (JDK cacerts) & shared HttpClient pool
+│       ├── Tokens.java            # Token báo giá HMAC-SHA256 ngắn hạn
+│       ├── FavoriteAlerts.java    # Nhắc lịch 24h/1h, sắp hết vé và mở lại chỗ
+│       ├── ManualGame.java        # Kiểm định bộ câu hỏi Trivia/Crossword thủ công
+│       └── QtMaintenance.java     # Tác vụ nền tùy chọn (mặc định tắt)
+├── Concordia-war/                 # Tầng Web (JSF shell + Servlets + ES6 Frontend)
+│   └── src/main/
+│       ├── java/com/concordia/
+│       │   ├── web/               # QtApiServlet (/api/v1), QtHealthServlet, QtImageServlet (/media/*), QtPortalBean
+│       │   └── filter/            # QtRoleFilter (/api/*)
+│       └── webapp/
+│           ├── WEB-INF/templates/ # UI_QT_Layout.xhtml, UI_QT_Home.xhtml
+│           └── resources/         # css/ (bao gồm craft.css), js/ (ES6 modules), assets/
+├── Concordia-ear/                 # Đóng gói ứng dụng EAR (Concordia-ear.ear)
+├── tools/                         # PowerShell setup domain/JDBC/services & Grant-FirstManagement.sql
+├── docs/                          # INTEGRATION.md — đặc tả tích hợp API & kiểm thử cục bộ
+└── tests/                         # Kiểm thử E2E Playwright/Node, Python QA và Java backend cô lập
+```
+
+### Đảm bảo bảo mật & tính toàn vẹn
+- **Phiên & mật khẩu:** `HttpSession` xoay ID sau đăng nhập, băm mật khẩu `PBKDF2WithHmacSHA256` (600.000 vòng), bắt buộc 2FA OTP 6 số cho Staff và các thao tác nhạy cảm (đổi mật khẩu, đổi liên hệ, rút tiền, đóng tài khoản).
+- **Phân quyền máy chủ (RBAC & Separation of Duties):** Mọi API qua `POST api/v1` đều đối chiếu lại `UserID`, `Role`, trạng thái tài khoản và dấu phiên trong DB; Staff bị chặn khỏi toàn bộ nghiệp vụ cá nhân/giao dịch `/member/*` và chỉ xem trang công khai ở chế độ đọc.
+- **Toàn vẹn tài chính:** Sổ cái kép `MoneyLedger` & `CoinLedger`, khóa bi quan `WITH(UPDLOCK, HOLDLOCK)`, khóa chống lặp `RequestKey` + SHA-256 fingerprint, kiểm tra ràng buộc số dư không âm ở cả ứng dụng và SQL.
+- **Hiệu năng & kết nối:** Tái sử dụng `SSLContext` + `HttpClient` pool cho Azure Blob & Gemini, cache xác minh Azure SQL/schema theo `DataSource` và cache file cấu hình theo thời gian sửa đổi.
+
+---
+
+## 4. Cài đặt & Chạy nhanh trên Windows
+
+### Yêu cầu môi trường
+- **JDK 21** (`JAVA_HOME` hoặc trong `PATH`)
+- **Apache Maven 3.9+** (có thể dùng Maven tích hợp của Apache NetBeans)
+- **Eclipse GlassFish 8 Full Platform** (`GLASSFISH_HOME` hoặc `C:\glassfish8`)
+- **Node.js 22+** và **Google Chrome** (nếu chạy bộ kiểm thử E2E)
+
+### Bước 1 — Khởi tạo cấu hình cục bộ (chỉ làm 1 lần sau khi clone)
+
+Từ thư mục gốc chứa `pom.xml`, mở PowerShell và chạy:
 
 ```powershell
 .\run.cmd
 ```
 
-Cũng có thể nhấp đúp vào `run.cmd`. Lệnh build EAR, tạo hoặc dùng lại domain GlassFish riêng tại `%LOCALAPPDATA%\Concordia\domains\concordia`, cấu hình JDBC, kiểm tra kết nối, triển khai và mở [CONCORDIA](http://127.0.0.1:18380/concordia/). Mỗi lần chạy đều build và deploy code hiện tại. Cổng quản trị là 18348. Nếu đang chạy domain cũ trên cùng cổng, hãy dừng domain cũ trước.
+Lần chạy đầu sẽ tự tạo 2 file cấu hình cục bộ từ mẫu (đã được `.gitignore` chặn commit):
 
-### Chuẩn bị một lần sau khi clone
+1. **`config/database.local.properties`**: điền `DB_USER` và `AS_ADMIN_ALIASPASSWORD` bằng tài khoản Azure SQL được cấp riêng (giữ nguyên `DB_SERVER=concordia.database.windows.net`, `DB_PORT=1433`, `DB_NAME=concordiaDB`, và nhờ quản trị viên mở firewall IP máy).
+2. **`config/services.local.properties`**: điền thông tin dịch vụ ngoài (xem bảng mục 5).
 
-1. Cài JDK 21, Maven 3.9 và GlassFish 8 Full Platform. Có thể dùng Maven đi kèm Apache NetBeans. Đặt `JAVA_HOME`, `MAVEN_HOME`, `GLASSFISH_HOME` hoặc thêm các thư mục bin vào PATH nếu công cụ không nằm ở đường dẫn mặc định. Lần đầu cần Internet để tải các thư viện còn thiếu.
-2. Chạy `.\run.cmd` để tạo các file local còn thiếu từ mẫu. Điền `DB_USER` và `AS_ADMIN_ALIASPASSWORD` trong `config/database.local.properties` bằng thông tin được cấp riêng. Nhờ quản trị viên cho phép IP máy trên Azure SQL. Không đưa file local lên Git.
-3. Điền thông tin Gmail và Blob được cấp trong `config/services.local.properties` để dùng OTP và ảnh. Không cần Gemini. Chạy lại `.\run.cmd`. Không cần chạy SQL khởi tạo hoặc migration.
+> **Lưu ý:** Tuyệt đối **không** commit file `*.local.properties` lên Git và **không** chạy script tạo bảng/migration lên database Azure SQL chung.
 
-### Xem dữ liệu test của nhóm
+### Bước 2 — Chạy ứng dụng
 
-- Giữ `DB_SERVER=concordia.database.windows.net`, `DB_PORT=1433` và `DB_NAME=concordiaDB` như file mẫu. Git chỉ chứa mã nguồn và cấu hình mẫu. Các máy đọc cùng dữ liệu trực tiếp từ Azure SQL.
-- Mở trang khám phá để xem các sự kiện sắp diễn ra có tiền tố `[TEST]`. Ảnh của đợt test này có sẵn trong dự án. Khi sự kiện kết thúc, trang khám phá sẽ ẩn sự kiện đó.
-- Đăng nhập bằng email và mật khẩu Member được trưởng nhóm cấp riêng để thử vé và mini-game. Tài khoản SQL chỉ dành cho backend. Dùng Member khác Host để đặt vé. Mỗi người nên dùng tài khoản riêng vì lượt chơi và vé được lưu chung trên Azure.
-- Có thể để trống các khóa dịch vụ khi chỉ xem sự kiện test và đăng nhập bằng Member test. Các địa chỉ test dùng tên miền `example.invalid` nên không nhận OTP. Để thử đăng ký bằng email thật cần Gmail SMTP. Khi dùng ảnh tải lên cần cấu hình Azure Blob.
+```powershell
+.\run.cmd                 # Build EAR, cấu hình domain/JDBC, deploy và mở trình duyệt
+.\run.cmd -NoBrowser      # Build & deploy mà không tự mở trình duyệt
+.\run.cmd stop            # Dừng domain GlassFish của Concordia
+```
 
-Dùng `.\run.cmd stop` để tắt server hoặc `.\run.cmd -NoBrowser` để chạy mà không mở trình duyệt. Tác vụ nền mặc định tắt. Ứng dụng kết nối database dùng chung, các thao tác trên web có thể thay đổi dữ liệu thật.
+- URL ứng dụng: `http://127.0.0.1:18380/concordia/`
+- Health check: `http://127.0.0.1:18380/concordia/api/health`
+- Domain GlassFish riêng: `%LOCALAPPDATA%\Concordia\domains\concordia` (HTTP `18380`, Admin `18348`).
 
-## Chạy thủ công
+---
 
-Trong PowerShell, đặt `JAVA_HOME` trỏ đến JDK 21. Nếu Maven hoặc asadmin chưa ở trong PATH, có thể dùng các đường dẫn sau trên máy phát triển hiện tại.
+## 5. Tham chiếu cấu hình dịch vụ ngoài (`config/services.local.properties`)
+
+| Khóa | Mục đích & ghi chú |
+| --- | --- |
+| `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` | Gửi OTP 6 số (đăng ký, đăng nhập Staff, đổi mật khẩu/liên hệ, rút tiền, đóng tài khoản) và thư mời Moderator qua Gmail SMTP `587` + STARTTLS (dùng App Password). |
+| `AZURE_BLOB_CONTAINER_URL` | URL container Private dạng `https://<account>.blob.core.windows.net/<container>` (không kèm `?SAS`). |
+| `AZURE_BLOB_SAS` | Container SAS có quyền đọc/tạo/ghi qua HTTPS. Chỉ lưu phía server, không bao giờ gửi xuống trình duyệt. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Bật trợ lý AI đọc-duy-nhất (`UC-12`), gợi ý mô tả sự kiện và tạo câu hỏi mini-game. Khi chưa cấu hình hoặc Gemini gián đoạn, API AI trả HTTP `503` và mọi chức năng thủ công vẫn hoạt động bình thường. |
+
+---
+
+## 6. Triển khai thủ công (tùy chọn)
+
+Nếu muốn tự cấu hình từng bước thay vì dùng `.\run.cmd`:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21.0.10'
 $mvn = 'C:\Program Files\Apache NetBeans\java\maven\bin\mvn.cmd'
-$gf = 'C:\glassfish8\glassfish\bin\asadmin.bat'
-& $mvn clean package
-```
+$gf  = 'C:\glassfish8\glassfish\bin\asadmin.bat'
+$domain = "$env:LOCALAPPDATA\Concordia\domains\concordia"
+$port   = 18348
 
-Ứng dụng cần tài nguyên JNDI `jdbc/ConcordiaDB` trước khi triển khai. Dự án gồm `Concordia-war` (JSF, servlet và giao diện), `Concordia-ejb` (nghiệp vụ và truy vấn) và `Concordia-ear` (gói triển khai). Mở qua GlassFish để trình duyệt nhận được phiên và API cùng nguồn.
+# 1. Cài Microsoft JDBC Driver vào lib của domain (giữ duy nhất 1 phiên bản)
+& $mvn org.apache.maven.plugins:maven-dependency-plugin:3.7.0:copy `
+  "-Dartifact=com.microsoft.sqlserver:mssql-jdbc:13.4.0.jre11" `
+  "-DoutputDirectory=$domain\lib"
 
-## Cấu hình Azure SQL cho từng máy
-
-Không chạy lại SQL tạo bảng trên database chung.
-
-1. Đảm bảo IP của máy được phép truy cập Azure SQL. Dùng tài khoản SQL riêng có quyền phù hợp. Script này dùng SQL Authentication.
-2. Từ thư mục gốc, tạo bản riêng nếu chưa có. Mở file trên máy để điền `DB_USER` và `AS_ADMIN_ALIASPASSWORD`. Giữ nguyên tên khóa. Không thêm dấu nháy quanh giá trị. File dùng cú pháp Java properties, viết `\\` cho một dấu gạch ngược trong mật khẩu. Không gửi file này qua chat hoặc Git. File chứa mật khẩu dạng văn bản, chỉ lưu ở máy cá nhân và giới hạn quyền đọc.
-
-```powershell
-if (!(Test-Path config/database.local.properties)) {
-    Copy-Item config/database.example.properties config/database.local.properties
-}
-git check-ignore -v config/database.local.properties
-notepad config/database.local.properties
-```
-
-3. Cài Microsoft JDBC Driver vào thư mục lib của domain trước khi khởi động GlassFish. Dùng biến `$mvn`, `$gf` ở trên. Ví dụ dưới đây dùng domain thử nghiệm trên máy phát triển. Các thành viên dùng đúng đường dẫn domain riêng của mình và cổng admin tương ứng, thường là 4848. Nếu domain đang chạy, khởi động lại sau khi cài driver. Bỏ qua bước cài driver nếu GlassFish đã có driver trong thư mục lib chung hoặc lib của domain. Chỉ giữ một phiên bản driver.
-
-```powershell
-$domain = "$env:TEMP\pearlQA\gf\concordia"
-$port = 18348
-& $mvn org.apache.maven.plugins:maven-dependency-plugin:3.7.0:copy "-Dartifact=com.microsoft.sqlserver:mssql-jdbc:13.4.0.jre11" "-DoutputDirectory=$domain\lib"
-```
-
-4. Khi GlassFish đã chạy, tạo pool, bí danh mật khẩu và tài nguyên JNDI. Script yêu cầu quyền quản trị domain local qua asadmin. Script dùng kho chứng chỉ `JAVA_HOME/lib/security/cacerts` cho riêng ConcordiaPool và giữ xác minh TLS. Lệnh mặc định ping Azure. Nếu SQL Serverless đang khởi động lại, thử ping sau khi database sẵn sàng.
-
-```powershell
+# 2. Tạo JDBC pool ConcordiaPool & JNDI jdbc/ConcordiaDB, sau đó ping kiểm tra
 .\tools\Set-ConcordiaDatabase.ps1 -Asadmin $gf -AdminPort $port
 & $gf --port $port ping-connection-pool ConcordiaPool
-```
 
-5. Sau khi ping thành công, build bằng `& $mvn clean package` và deploy lại EAR. Nếu đổi mật khẩu, chạy lại script và khởi động lại domain. Nếu đổi tên đăng nhập hoặc máy chủ, kiểm tra cấu hình pool hiện có trước khi thay đổi. File local không được đóng gói vào EAR. Cấu hình GlassFish dùng alias `concordia-db`. Không dùng `git add -f` cho file local.
-
-## Dịch vụ ngoài và triển khai
-
-Tạo file riêng cho từng máy. Đặt biến `$domain` và `$port` theo domain GlassFish đã cấu hình. Lệnh sau lưu đường dẫn file vào thư mục cấu hình của domain. Có thể dùng biến môi trường `CONCORDIA_SERVICES` chứa đường dẫn tuyệt đối thay thế.
-
-```powershell
-if (!(Test-Path config/services.local.properties)) {
-    Copy-Item config/services.example.properties config/services.local.properties
-}
-git check-ignore config/database.local.properties config/services.local.properties
-notepad config/services.local.properties
+# 3. Đăng ký đường dẫn config/services.local.properties (hoặc biến môi trường CONCORDIA_SERVICES)
 .\tools\Set-ConcordiaServices.ps1 -DomainPath $domain
+
+# 4. Build và deploy EAR
+& $mvn clean package
 & $gf --port $port deploy --force=true --name Concordia .\Concordia-ear\target\Concordia-ear.ear
 ```
 
-| Khóa | Cách dùng |
-| --- | --- |
-| `GMAIL_ADDRESS`, `GMAIL_APP_PASSWORD` | Gmail gửi OTP qua SMTP 587 và STARTTLS. Dùng mật khẩu ứng dụng. Khi chưa cấu hình, thao tác cần gửi mail sẽ báo lỗi. |
-| `AZURE_BLOB_CONTAINER_URL` | URL đầy đủ dạng `https://<storage-account>.blob.core.windows.net/concordia-image`, bỏ phần sau dấu hỏi. Đặt container ở chế độ Private. |
-| `AZURE_BLOB_SAS` | SAS của riêng container, HTTPS, quyền đọc, tạo và ghi, có ngày hết hạn. Không chia sẻ cho người không được quyền đọc minh chứng. Nên dùng container riêng khi phát triển. |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Dùng khi bật AI cho hội thoại, mô tả sự kiện và tạo câu hỏi. Không có khóa thì chỉ dùng được phần hướng dẫn cục bộ. |
+> Trong `database.local.properties`, không bọc giá trị bằng dấu nháy; nếu mật khẩu chứa ký tự `\` hãy viết thành `\\`. Tác vụ nền `QtMaintenance` mặc định tắt (chỉ bật khi cấu hình `-Dconcordia.maintenance.enabled=true` và `-Dconcordia.mail.enabled=true`).
 
-Không gửi các file local qua chat, không commit, không chép vào webapp. Khi triển khai ra Internet cần HTTPS, giới hạn quyền truy cập file và dùng tài khoản CSDL có quyền tối thiểu cho ứng dụng.
+---
 
-## Thiết lập một lần trên database chung
+## 7. Khởi tạo quản trị lần đầu trên database chung
 
-1. Database hiện có 21 bảng. Chủ database mở [db/002-registration.sql](db/002-registration.sql), kiểm tra đang chọn đúng `concordiaDB` rồi chạy một lần nếu muốn dùng danh sách chờ và duyệt đăng ký. Script chỉ tạo ba bảng còn thiếu. Tải lại trang sau khi chạy. Bản 21 bảng lưu lịch sử điều khoản và tùy chọn qua AuditLogs.
-2. Sau khi cấu hình Gmail, đăng ký tài khoản chuyên dùng cho Management và xác minh OTP. Chưa tạo sự kiện hay sử dụng ví trên tài khoản này.
-3. Chủ database mở bản sao tạm của [tools/Grant-FirstManagement.sql](tools/Grant-FirstManagement.sql) trong trình soạn SQL. Điền email vừa xác minh vào `@Email` và chạy một lần trên `concordiaDB`. Script từ chối khi đã có Management. Đăng xuất rồi đăng nhập lại với OTP.
-4. Management mời Moderator. Người được mời đặt mật khẩu qua Forgot password. Moderator tạo danh mục trước khi Member đăng sự kiện. Trang khám phá và cửa hàng chỉ có nội dung khi đã có bản ghi đủ điều kiện.
+1. Đăng ký một tài khoản chuyên dụng cho `PLATFORM_MANAGEMENT` và xác minh email OTP (không dùng để tạo sự kiện hoặc giao dịch ví).
+2. Chủ database mở bản sao tạm của [tools/Grant-FirstManagement.sql](tools/Grant-FirstManagement.sql), điền email đã xác minh vào `@Email` và chạy duy nhất một lần trên `concordiaDB`.
+3. Đăng xuất và đăng nhập lại bằng 2FA OTP, vào `#/admin/policies` lưu phiên bản chính sách đầu tiên (`PolicyVersions`: phí 10%, sàn 5%, giữ ký quỹ 24h, hoàn 100/90/50%, thưởng xu).
+4. Vào `#/admin/accounts` mời tài khoản `Moderator` (kích hoạt bằng *Forgot password* trên màn hình đăng nhập chung). Moderator tạo danh mục sự kiện trước khi Member đăng sự kiện mới.
 
-## Kiểm thử
+---
 
-Trên máy phát triển hiện tại, truy cập [Concordia](http://127.0.0.1:18380/concordia/). Đổi `UI_ORIGIN` nếu dùng cổng khác. Dùng Node.js 22 và Chrome.
+## 8. Kiểm thử
+
+### 1. Kiểm thử E2E & tuyến bảo vệ trên GlassFish (Node.js 22 + Chrome)
 
 ```powershell
 npm.cmd ci
@@ -112,4 +184,25 @@ $env:UI_ORIGIN = 'http://127.0.0.1:18380/concordia/'
 npm.cmd test
 ```
 
-Bộ kiểm thử đọc dữ liệu qua API thật, kiểm tra quyền khách, trang đăng nhập và các kích thước màn hình. Xem thêm [phạm vi tích hợp](docs/INTEGRATION.md). Tiền trong ví được ghi sổ theo USD mô phỏng của dự án. Không nạp tiền thật hoặc nhập thông tin ngân hàng.
+Chạy tuần tự `tests/deployment.cjs`, `tests/guards.cjs` và `tests/browser.cjs` trên EAR đã deploy: xác minh JSF, `api/health`, 9 API bảo vệ (`401`), dữ liệu catalog thật, luồng Auth/Recovery và 3 độ rộng viewport (`1360`, `390`, `320`).
+
+### 2. Kiểm thử đọc-duy-nhất trên GlassFish với tài khoản Member QA & Gemini thật
+
+Tạo file JSON bảo vệ nằm **ngoài repo** chứa `email` và `password` của tài khoản Member QA, đặt biến môi trường rồi chạy:
+
+```powershell
+$env:CONCORDIA_QA_MEMBER_FILE = 'C:\path\to\qa-member.json'
+python tests/tan-glassfish.py
+```
+
+### 3. Kiểm thử tích hợp Backend cô lập (SQL Server local + Azurite)
+
+Chạy bộ `tests/backend/Integration.java` và `tests/backend/BlobRoundTrip.java` trên **database tạm ngẫu nhiên** dựng từ `tests/backend/tables.fixture` (tự xóa sau khi chạy, không ảnh hưởng Azure SQL chung). Xem chi tiết tham số tại [docs/INTEGRATION.md](docs/INTEGRATION.md).
+
+---
+
+## 9. Thành viên nhóm `CP2596H08_Group 04`
+
+- **Lê Võ Minh Tân** *(Leader)* — Requirements, Design, Development, Testing
+- **Phạm Thế Duyệt** *(Member)* — Requirements, Design, Development, Testing
+- **Thái Tấn Lộc** *(Member)* — Requirements, Design, Development, Testing

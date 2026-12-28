@@ -13,6 +13,7 @@ import {
   toast,
   paint,
   assignIds,
+  segTabs,
 } from './ui.js';
 import {
   types,
@@ -26,27 +27,42 @@ import {
 import { catalog } from './data.js';
 
 const events = () => catalog;
-function rows() {
+function rows(activeTab = 0) {
   const items = events();
   const counts = new Map();
   for (const e of items) {
     const id = eventType(e)?.id;
     counts.set(id, (counts.get(id) || 0) + 1);
   }
-  return `<section class="panel stack">
- <div class="between"><div><small>${types().filter((c) => c.active).length} active · ${types().filter((c) => !c.active).length} archived</small></div>${btn(icon('plus') + ' Add category', 'editCategory', '', 'primary')}</div>
- <div class="filter-types"><input type="search" name="findType" aria-label="Search categories" placeholder="Search categories"><select name="typeStatus" aria-label="Status"><option value="all">All categories</option><option value="active">Active</option><option value="archived">Archived</option></select></div>
+  const activeCount = types().filter((c) => c.active).length;
+  const archivedCount = types().filter((c) => !c.active).length;
+  const totalCount = types().length;
+  return `${segTabs('mod-categories', [`Categories (${totalCount})`, `Assign to events (${items.length})`], activeTab)}
+ <div data-tab-panel="mod-categories" data-tab-index="0"${activeTab === 0 ? '' : ' hidden'}>
+ <section class="panel stack">
+ <div class="table-toolbar smart-bar" data-dirty="false">
+   <div class="smart-search">${icon('search', 15)}<input type="search" name="findType" aria-label="Search categories" placeholder="Search categories…"></div>
+   <select name="typeStatus" aria-label="Status"><option value="all">All (${totalCount})</option><option value="active">Active (${activeCount})</option><option value="archived">Archived (${archivedCount})</option></select>
+   ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+   <span class="toolbar-meta">${activeCount} active · ${archivedCount} archived</span>
+ </div>
  <div class="category-list">${types()
    .map((c) => {
      const count = counts.get(c.id) || 0;
-     return `<div class="type-row" data-state="${c.active ? 'active' : 'archived'}"><div class="type-title">${icon('tag')}<strong>${esc(c.name)}</strong>${c.active ? '' : '<small>Archived</small>'}</div>
+     return `<div class="type-row" data-state="${c.active ? 'active' : 'archived'}"><div class="type-title">${icon('tag')}<strong>${esc(c.name)}</strong>${c.active ? '' : '<span class="status-badge" data-tone="neutral">Archived</span>'}</div>
  <span>${count} ${count === 1 ? 'event' : 'events'}</span>
  <div class="type-actions">${btn(icon('pencil', 15) + ' Rename', 'editCategory', c.id, 'plain')}${btn(c.active ? 'Archive' : 'Restore', 'toggleCategory', c.id)}</div></div>`;
    })
    .join(
      '',
-   )}</div><p hidden id="no-types">No categories match your filters.</p><small>Changes apply to all members.</small></section>
- <details class="panel stack" id="assignments" open><summary>Assign categories to events</summary><input type="search" aria-label="Find event to classify" placeholder="Find an event" name="findAssignment">
+   )}</div><p hidden id="no-types">No categories match your filters.</p></section>
+ </div>
+ <div data-tab-panel="mod-categories" data-tab-index="1"${activeTab === 1 ? '' : ' hidden'}>
+ <section class="panel stack">
+ <div class="table-toolbar smart-bar" data-dirty="false">
+   <div class="smart-search">${icon('search', 15)}<input type="search" aria-label="Find event to classify" placeholder="Search events to classify…" name="findAssignment"></div>
+   ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+ </div>
  <div class="category-list">${
    items
      .map((e) => {
@@ -54,7 +70,8 @@ function rows() {
        return `<label class="assign-row"><span>${esc(e.title)}</span><select name="assignCategory" data-id="${esc(e.id)}">${categoryOptions('assign', current)}</select></label>`;
      })
      .join('') || '<p>No events available.</p>'
- }</div></details>`;
+ }</div></section>
+ </div>`;
 }
 export const categoryAdmin = () => `<div class="stack" id="category-admin">${rows()}</div>`;
 document.addEventListener('categorieschange', () => {
@@ -62,16 +79,15 @@ document.addEventListener('categorieschange', () => {
   if (!root) return;
   const focus = document.activeElement;
   const options = focus.name === 'assignCategory' ? focus.dataset.id : null;
-  const expanded = $('#assignments').open;
-  const query = $('[name=findAssignment]').value;
-  const search = $('[name=findType]').value,
-    status = $('[name=typeStatus]').value;
-  root.innerHTML = rows();
-  $('[name=findType]').value = search;
-  $('[name=typeStatus]').value = status;
+  const activeTab = root.querySelector('[data-tab-panel="mod-categories"]:not([hidden])')?.dataset.tabIndex === '1' ? 1 : 0;
+  const query = $('[name=findAssignment]', root)?.value || '';
+  const search = $('[name=findType]', root)?.value || '';
+  const status = $('[name=typeStatus]', root)?.value || 'all';
+  root.innerHTML = rows(activeTab);
+  $('[name=findType]', root).value = search;
+  $('[name=typeStatus]', root).value = status;
   filterTypes();
-  $('#assignments').open = expanded;
-  $('[name=findAssignment]').value = query;
+  $('[name=findAssignment]', root).value = query;
   filterAssignments(query);
   paint();
   assignIds(root);
@@ -169,6 +185,9 @@ function filterTypes() {
 }
 document.addEventListener('input', (e) => {
   if (e.target.matches('[name=findType],[name=typeStatus]')) filterTypes();
+});
+document.addEventListener('change', (e) => {
+  if (e.target.matches('[name=typeStatus]')) filterTypes();
 });
 
 function filterAssignments(query) {

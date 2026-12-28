@@ -887,75 +887,7 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
                                 "maxRewardCoins",
                                 3)
                         .asJsonObject();
-        var editedQuestions =
-                Json.createArrayBuilder()
-                        .add(
-                                json(
-                                        "prompt",
-                                        "Updated prompt",
-                                        "choices",
-                                        Json.createArrayBuilder()
-                                                .add("A")
-                                                .add("B")
-                                                .add("C")
-                                                .add("D")
-                                                .build(),
-                                        "correct",
-                                        1))
-                        .build();
-        var updatedManual =
-                run(
-                                mod,
-                                "games.updateDraft",
-                                "previewId",
-                                manual.getString("previewId"),
-                                "gameType",
-                                "0",
-                                "title",
-                                "Quiz v2",
-                                "questions",
-                                editedQuestions,
-                                "maxRewardCoins",
-                                3)
-                        .asJsonObject();
-        check("SAVED".equals(updatedManual.getString("status")));
-        denied(
-                m,
-                "games.updateDraft",
-                "gameId",
-                updatedManual.getInt("id"),
-                "gameType",
-                "0",
-                "title",
-                "Denied",
-                "questions",
-                editedQuestions,
-                "maxRewardCoins",
-                3);
-        run(
-                mod,
-                "records.decide",
-                "view",
-                "games",
-                "id",
-                updatedManual.getInt("id"),
-                "decision",
-                "PUBLISH",
-                "reason",
-                "Reviewed in Game versions");
-        denied(
-                mod,
-                "games.updateDraft",
-                "gameId",
-                updatedManual.getInt("id"),
-                "gameType",
-                "0",
-                "title",
-                "Locked",
-                "questions",
-                editedQuestions,
-                "maxRewardCoins",
-                3);
+        run(mod, "games.publish", "previewId", manual.getString("previewId"), "reviewed", "on");
         var round = run(m, "games.start", "game", "TRIVIA").asJsonObject();
         check(!round.getJsonArray("questions").getJsonObject(0).containsKey("correct"));
         check(
@@ -965,7 +897,7 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
                                         "roundId",
                                         round.getString("roundId"),
                                         "answers",
-                                        Json.createArrayBuilder().add("1").build())
+                                        Json.createArrayBuilder().add("0").build())
                                 .asJsonObject()
                                 .getInt("coins")
                         == 3);

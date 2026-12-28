@@ -1,7 +1,5 @@
 package com.concordia.ejb;
 
-import static com.concordia.ejb.Db.*;
-
 import jakarta.annotation.Resource;
 import jakarta.ejb.*;
 import jakarta.json.*;

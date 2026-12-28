@@ -119,13 +119,19 @@ VALUES(?,?,?,?,?,?,?,?,?)
                         amount,
                         p.getString("key"),
                         p.getString("dest"));
-                d.update(
-                        "UPDATE Users SET WalletAvailable-=?,Withdrawable-=?,WalletPendingPayout+=?"
-                                + " WHERE UserID=?",
-                        amount,
-                        amount,
-                        amount,
-                        d.uid);
+                check(
+                        d.update(
+                                        "UPDATE Users SET"
+                                            + " WalletAvailable-=?,Withdrawable-=?,WalletPendingPayout+=?"
+                                            + " WHERE UserID=? AND WalletAvailable>=? AND"
+                                            + " Withdrawable>=?",
+                                        amount,
+                                        amount,
+                                        amount,
+                                        d.uid,
+                                        amount,
+                                        amount)
+                                == 1);
                 var tx = operation(d, p.getString("key"), "PAYOUT_LOCK", amount, null);
                 ledger(
                         d,
@@ -174,7 +180,7 @@ VALUES(?,?,?,?,?,?,?,?,?)
                                 && !w.getBoolean("blocked")
                                 && earn.compareTo(amount) >= 0);
                 String dest = d.required("destination", 64);
-                check(dest.matches("[A-Za-z _-]{1,64}"));
+                check(dest.matches("[A-Za-z0-9 _-]{1,64}"));
                 return Identity.send(
                         d,
                         u,
@@ -730,11 +736,16 @@ WHERE TicketID=? AND AdmissionStatus='ACCEPTED'
                                     Integer.valueOf(voucher),
                                     d.uid)
                             == 1);
-        d.update(
-                "UPDATE Users SET WalletAvailable-=?,Withdrawable-= ? WHERE UserID=?",
-                total,
-                used,
-                d.uid);
+        check(
+                d.update(
+                                "UPDATE Users SET WalletAvailable-=?,Withdrawable-=? WHERE UserID=?"
+                                        + " AND WalletAvailable>=? AND Withdrawable>=?",
+                                total,
+                                used,
+                                d.uid,
+                                total,
+                                used)
+                        == 1);
         d.update("UPDATE Users SET WalletEscrow=? WHERE UserID=?", escrow, e.getInt("host"));
         d.update(
                 "UPDATE Bookings SET Status='CONFIRMED',TotalPaid=?,VersionID=(SELECT TOP 1"
