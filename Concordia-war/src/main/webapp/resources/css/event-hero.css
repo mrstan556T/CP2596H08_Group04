@@ -20,12 +20,23 @@ body[data-page='create'] {
   background: #ffffff;
 }
 
-.member-page.page-create:has(> .page-heading) {
-  width: min(96%, 1600px);
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  padding-top: 16px;
-  padding-bottom: 32px;
+body.community:not([data-page='home']) #bar {
+  padding-inline: clamp(16px, 2.5vw, 32px) !important;
+  max-width: none !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+body.community .member-page {
+  width: 90% !important;
+  max-width: none !important;
+  margin: 0 auto !important;
+  padding: 20px 0 64px !important;
+}
+
+body.community .member-page.page-create {
+  display: block !important;
+  padding: 16px 0 32px !important;
 }
 
 .page-create .page-heading {
@@ -2105,7 +2116,8 @@ dialog.map-picker-dialog {
 
 /* ===== Public Event Detail Page (Matches CMS Hero + Seamless Blocks) ===== */
 .event-detail-page {
-  width: min(94%, 1180px);
+  width: 90%;
+  max-width: none;
   margin: 0 auto;
   padding: 20px 0 48px;
   display: flex;
@@ -2324,3 +2336,132 @@ dialog.map-picker-dialog {
     padding: 20px;
   }
 }
+
+/* ===== Account Dropdown Menu (#me) ===== */
+#bar details.account-dropdown {
+  position: relative;
+}
+
+body.community #bar details.account-dropdown > summary.account-avatar,
+#bar details.account-dropdown > summary {
+  list-style: none;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 38px !important;
+  height: 38px !important;
+  min-width: 38px !important;
+  min-height: 38px !important;
+  padding: 0 !important;
+  aspect-ratio: 1 / 1;
+  border-radius: 50% !important;
+  border: 1.5px solid rgba(16, 24, 48, 0.14);
+  background: #eef2fb;
+  color: #16203b;
+  overflow: hidden !important;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+body.community #bar details.account-dropdown > summary.account-avatar img,
+#bar details.account-dropdown > summary img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: 50%;
+}
+
+body.community[data-page='home'] #bar details.account-dropdown > summary.account-avatar {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+#bar details.account-dropdown > summary::-webkit-details-marker {
+  display: none;
+}
+
+#bar details.account-dropdown > summary[aria-current='page'],
+#bar details.account-dropdown[open] > summary,
+#bar details.account-dropdown > summary:hover {
+  border-color: #111111;
+  background: #f4f4f5;
+  color: #111111;
+}
+
+body.community #bar #me > div.account-menu,
+#bar .account-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 60;
+  width: 216px;
+  min-width: 216px;
+  max-height: none;
+  overflow: visible;
+  padding: 6px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+body.community #bar #me > div.account-menu :is(a, button),
+#bar .account-menu a,
+#bar .account-menu button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #27272a;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-sizing: border-box;
+  cursor: pointer;
+  box-shadow: none;
+  outline: none;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+body.community #bar #me > div.account-menu :is(a, button) svg,
+#bar .account-menu a svg,
+#bar .account-menu button svg {
+  flex: 0 0 auto;
+}
+
+body.community #bar #me > div.account-menu :is(a, button):hover,
+#bar .account-menu a:hover,
+#bar .account-menu button:hover {
+  background: #f4f4f5;
+  color: #111111;
+}
+
+body.community #bar #me > div.account-menu a[aria-current='page'],
+#bar .account-menu a[aria-current='page'] {
+  background: #111111;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+body.community #bar #me > div.account-menu .account-menu-sep,
+#bar .account-menu-sep {
+  border: 0;
+  border-top: 1px solid #ececef;
+  margin: 3px 6px;
+}
+
+/* Ensure create page stays full 90% width without subnav */

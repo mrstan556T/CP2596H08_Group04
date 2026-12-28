@@ -21,7 +21,7 @@ export const pages = {
   checkin: ['QR check-in', ops],
   attendees: ['Attendees', attendees],
   create: ['Create event', creator],
-  games: ['Earn coins', games],
+  games: ['Rewards', games],
   store: ['Redeem', store],
   achievements: ['Achievements', achievements],
   settings: ['Settings', settings],
@@ -31,18 +31,49 @@ export const pages = {
   disputes: ['My cases', disputes],
 };
 const memberGroups = [
-  { key: 'calendar', title: 'My calendar', pages: ['tickets', 'favorites'] },
-  { key: 'studio', title: 'Host Studio', pages: ['events', 'create', 'attendees', 'checkin', 'hostReports'] },
-  { key: 'rewards', title: 'Rewards', pages: ['games', 'store', 'achievements'] },
-  { key: 'account', title: 'My account', pages: ['profile', 'wallet', 'notifications', 'disputes', 'settings'] },
+  { key: 'calendar', title: 'My calendar', pages: ['tickets'] },
+  { key: 'events', title: 'My events', pages: ['events'] },
+  { key: 'studio', title: 'Create Event', pages: ['create'] },
+  { key: 'rewards', title: 'Rewards', pages: ['games'] },
+  {
+    key: 'account',
+    title: 'My account',
+    pages: [
+      'profile',
+      'favorites',
+      'store',
+      'achievements',
+      'attendees',
+      'checkin',
+      'hostReports',
+      'wallet',
+      'notifications',
+      'disputes',
+      'settings',
+    ],
+  },
 ];
 const topNavGroup = (page) => {
-  if (['tickets', 'favorites'].includes(page)) return 'calendar';
-  if (['events', 'create', 'attendees', 'checkin', 'hostReports'].includes(page)) return 'studio';
-  if (['games', 'store', 'achievements'].includes(page)) return 'rewards';
+  if (page === 'tickets') return 'calendar';
+  if (page === 'events') return 'events';
+  if (page === 'create') return 'studio';
+  if (page === 'games') return 'rewards';
   return '';
 };
-const isAccountPage = (page) => ['profile', 'wallet', 'notifications', 'disputes', 'settings'].includes(page);
+const isAccountPage = (page) =>
+  [
+    'profile',
+    'favorites',
+    'store',
+    'achievements',
+    'attendees',
+    'checkin',
+    'hostReports',
+    'wallet',
+    'notifications',
+    'disputes',
+    'settings',
+  ].includes(page);
 const pageIcons = {
   tickets: 'ticket',
   create: 'plus',
@@ -75,7 +106,8 @@ export function memberBar(page, guest = false) {
         ? `<a href="#/${roleHome()}" class="staff-return-link">${icon('layout-dashboard', 16)}<span>Workspace</span></a>`
         : memberNav
           ? `<a href="#/member/tickets" data-nav="calendar" ${activeGroup === 'calendar' ? 'aria-current="page"' : ''}>My tickets</a>
-             <a href="#/member/events" data-nav="studio" ${activeGroup === 'studio' ? 'aria-current="page"' : ''}>Host Studio</a>
+             <a href="#/member/events" data-nav="events" ${activeGroup === 'events' ? 'aria-current="page"' : ''}>My events</a>
+             <a href="#/member/create" data-nav="studio" ${activeGroup === 'studio' ? 'aria-current="page"' : ''}>Create Event</a>
              <a href="#/member/games" data-nav="rewards" ${activeGroup === 'rewards' ? 'aria-current="page"' : ''}>Rewards</a>`
           : btn('Create Event', 'creator', '', 'plain create-entry', page === 'create' ? 'aria-current="page"' : '')
     }
@@ -86,8 +118,23 @@ export function memberBar(page, guest = false) {
         ? `<span class="staff-preview-pill" title="Read-only preview of public pages">${icon('eye', 14)}<span>${esc(roleLabel())} · Read-only</span></span>${accountControl('staff-signout')}`
         : guest
           ? `<div class="account-actions" data-active="${authTab()}" role="group" aria-label="Account">${btn('Sign in', 'auth', 'login', 'login-link')}${btn('Sign up', 'auth', 'register', 'register-link')}</div>`
-          : `<a href="#/member/notifications" class="round notice-link" aria-label="Notifications" title="Notifications" ${page === 'notifications' ? 'aria-current="page"' : ''}>${icon('bell', 18)}</a>
-      <a id="me" href="#/member/profile" class="round account-avatar" aria-label="Profile and account" title="Profile &amp; account" ${isAccountPage(page) ? 'aria-current="page"' : ''}>${icon('user-round', 20)}</a>`
+          : `<details id="me" class="account-dropdown"><summary class="round account-avatar" aria-label="Profile and account" title="Profile &amp; account" ${isAccountPage(page) ? 'aria-current="page"' : ''}>${icon('user-round', 20)}</summary><div class="account-menu" role="menu">
+        ${link('profile', icon('user-round', 14) + '<span>Profile</span>', page === 'profile')}
+        ${link('favorites', icon('bookmark', 14) + '<span>Saved</span>', page === 'favorites')}
+        ${link('store', icon('gift', 14) + '<span>Redeem</span>', page === 'store')}
+        ${link('achievements', icon('medal', 14) + '<span>Achievements</span>', page === 'achievements')}
+        <hr class="account-menu-sep">
+        ${link('attendees', icon('users', 14) + '<span>Attendees</span>', page === 'attendees')}
+        ${link('checkin', icon('scan-line', 14) + '<span>QR check-in</span>', page === 'checkin')}
+        ${link('hostReports', icon('chart-column', 14) + '<span>Reports</span>', page === 'hostReports')}
+        <hr class="account-menu-sep">
+        ${link('wallet', icon('wallet', 14) + '<span>My wallet</span>', page === 'wallet')}
+        ${link('notifications', icon('bell', 14) + '<span>Notifications</span>', page === 'notifications')}
+        ${link('disputes', icon('life-buoy', 14) + '<span>My cases</span>', page === 'disputes')}
+        ${link('settings', icon('settings', 14) + '<span>Settings</span>', page === 'settings')}
+        <hr class="account-menu-sep">
+        ${accountControl('plain')}
+      </div></details>`
     }
   </div>`;
 }
@@ -110,15 +157,18 @@ export function syncMemberBar(page, showGuide = false) {
     if (page === 'create') createBtn.setAttribute('aria-current', 'page');
     else createBtn.removeAttribute('aria-current');
   }
-  const noticeLink = $('.notice-link', bar);
-  if (noticeLink) {
-    if (page === 'notifications') noticeLink.setAttribute('aria-current', 'page');
-    else noticeLink.removeAttribute('aria-current');
+  const profileWrap = $('#me', bar);
+  const profileBtn = profileWrap?.matches('a') ? profileWrap : profileWrap?.querySelector('summary');
+  if (profileBtn) {
+    if (isAccountPage(page)) profileBtn.setAttribute('aria-current', 'page');
+    else profileBtn.removeAttribute('aria-current');
   }
-  const profileLink = $('a#me', bar);
-  if (profileLink) {
-    if (isAccountPage(page)) profileLink.setAttribute('aria-current', 'page');
-    else profileLink.removeAttribute('aria-current');
+  if (profileWrap?.tagName === 'DETAILS') {
+    const targetHash = '#/member/' + page;
+    for (const a of $$('.account-menu a', profileWrap)) {
+      if (a.getAttribute('href') === targetHash) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
   }
   const guide = $('.guide-entry', bar);
   if (guide) guide.hidden = !showGuide;
@@ -128,6 +178,14 @@ document.addEventListener('click', (e) => {
     e.preventDefault();
     actions.scroll('upcoming');
   }
+  const menu = $('#me');
+  if (menu?.tagName === 'DETAILS' && menu.open && (!menu.contains(e.target) || e.target.closest('a,button'))) {
+    menu.open = false;
+  }
+});
+document.addEventListener('keydown', (e) => {
+  const menu = $('#me');
+  if (e.key === 'Escape' && menu?.tagName === 'DETAILS') menu.open = false;
 });
 function groupFor(id) {
   return memberGroups.find((g) => g.pages.includes(id)) || memberGroups[0];
@@ -153,9 +211,7 @@ export function memberPage(id) {
   if (!signedIn() && id !== 'tickets')
     return `<div class="sheet">${pageHeader(pages[id][0], 'Sign in to continue.')}<div>${btn('Sign in', 'auth', 'login', 'primary')}</div></div>`;
 
-  const group = groupFor(id);
   return `<div class="member-page page-${id}">
-    ${memberSubnavHtml(group, id)}
     <div class="member-body stack">${memberBodyHtml(id)}</div>
   </div>`;
 }
@@ -164,19 +220,10 @@ export function patchMemberPage(id) {
   if (!shell) return false;
   const subnav = shell.querySelector(':scope > .member-subnav');
   const body = shell.querySelector(':scope > .member-body');
-  if (!subnav || !body) return false;
+  if (!body) return false;
+  if (subnav) subnav.remove();
 
-  const group = groupFor(id);
   shell.className = `member-page page-${id}`;
-  if (subnav.dataset.group === group.key) {
-    const targetHash = '#/member/' + id;
-    for (const a of $$('nav a', subnav)) {
-      if (a.getAttribute('href') === targetHash) a.setAttribute('aria-current', 'page');
-      else a.removeAttribute('aria-current');
-    }
-  } else {
-    subnav.outerHTML = memberSubnavHtml(group, id);
-  }
   body.classList.remove('cc-enter');
   body.innerHTML = memberBodyHtml(id);
   if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
