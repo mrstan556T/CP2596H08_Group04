@@ -92,6 +92,12 @@ export function eventPayload(form) {
     ticketPrice: paid ? Number(fields.ticketPrice) : 0,
     userVoucherId: paid && fields.userVoucherId && fields.userVoucherId !== '0' ? fields.userVoucherId : null,
     coverKey: fields.bannerFile?.size ? null : fields.coverKey,
+    bannerUrl: fields.bannerFile?.size
+      ? null
+      : (fields.bannerUrl || (() => {
+          const src = form.querySelector('.draft-art img')?.getAttribute('src') || '';
+          return src.startsWith('https://') ? src : null;
+        })()),
   };
   body.set('event', JSON.stringify(payload));
   if (fields.bannerFile?.size) body.set('bannerFile', fields.bannerFile);

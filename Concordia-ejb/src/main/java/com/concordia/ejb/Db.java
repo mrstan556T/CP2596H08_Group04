@@ -148,8 +148,11 @@ final class Db {
                 for (int i = 1; i <= meta.getColumnCount(); i++) {
                     String key = meta.getColumnLabel(i);
                     Object value = rs.getObject(i);
-                    if (("bannerUrl".equalsIgnoreCase(key) || "avatarUrl".equalsIgnoreCase(key))
-                            && !Media.publicPath(value)) continue;
+                    if ("bannerUrl".equalsIgnoreCase(key)
+                            && !Media.publicPath(value)
+                            && !(value instanceof String u
+                                    && u.startsWith("https://images.unsplash.com/"))) continue;
+                    if ("avatarUrl".equalsIgnoreCase(key) && !Media.publicPath(value)) continue;
                     if (value != null) put(row, key, value);
                 }
                 result.add(row);

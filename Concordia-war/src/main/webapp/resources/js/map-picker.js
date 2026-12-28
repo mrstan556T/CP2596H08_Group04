@@ -88,6 +88,27 @@ async function searchPlaces(query) {
   return Array.isArray(data) ? data : [];
 }
 
+/** Resolves a venue name/address to {lat, lng} via Nominatim (Vietnam first, fallback by tail segments). */
+export async function geocodePlace(query) {
+  const raw = String(query || '').trim();
+  if (!raw) return null;
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
+  const candidates = [raw];
+  if (parts.length >= 2) candidates.push(parts.slice(-2).join(', '));
+  if (parts.length >= 3) candidates.push(parts[parts.length - 1]);
+  for (const q of candidates) {
+    try {
+      const hits = await searchPlaces(q);
+      if (hits.length) {
+        const lat = Number(hits[0].lat);
+        const lng = Number(hits[0].lon);
+        if (Number.isFinite(lat) && Number.isFinite(lng)) return { lat, lng };
+      }
+    } catch {}
+  }
+  return null;
+}
+
 /**
  * Mounts an inline Leaflet mini map. When editable=true, users click or drag the pin
  * to lock exact (lat, lng) coordinates that persist everywhere the event is viewed.
