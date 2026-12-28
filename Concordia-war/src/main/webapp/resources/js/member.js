@@ -18,13 +18,13 @@ import { tiers } from './data.js';
 import { signedIn } from './auth.js';
 import { peekProfile } from './home-sections.js';
 import { ledger } from './tickets.js';
+import { settingsSections } from './account.js';
 
-function profileSummaryContent(p) {
-  if (!p) {
-    return `<div class="cc-skel-stack"><span class="cc-skel" style="width:55%;height:18px"></span><span class="cc-skel" style="width:45%;height:18px"></span></div>`;
-  }
-  const status = String(p.accountStatus || 'ACTIVE').toUpperCase();
-  const hostState = p.paidHostVerified ? 'VERIFIED' : p.paidHostStatus || 'NOT_SUBMITTED';
+function profileIdentityContent(p) {
+  const name = p?.fullName || p?.username || 'Member';
+  const handle = p?.username ? '@' + p.username : '';
+  const status = String(p?.accountStatus || 'ACTIVE').toUpperCase();
+  const hostState = p?.paidHostVerified ? 'VERIFIED' : p?.paidHostStatus || 'NOT_SUBMITTED';
   const hostLabel = {
     VERIFIED: 'Verified host',
     PENDING: 'Pending',
@@ -34,39 +34,65 @@ function profileSummaryContent(p) {
   }[hostState] || hostState.replaceAll('_', ' ');
   const hostTone =
     hostState === 'VERIFIED' ? 'ok' : hostState === 'PENDING' ? 'info' : ['REVOKED', 'REJECTED'].includes(hostState) ? 'danger' : 'neutral';
+  const avatar = p?.avatarUrl
+    ? `<img src="${esc(p.avatarUrl)}" alt="${esc(name)}">`
+    : icon('user-round', 32);
+  return `<div class="profile-id-center">
+    <div class="profile-id-avatar">${avatar}</div>
+    <strong>${esc(name)}</strong>
+    ${handle ? `<span class="profile-id-handle">${esc(handle)}</span>` : ''}
+    <div class="profile-id-badges">
+      <span class="status-badge" data-tone="${status === 'ACTIVE' ? 'ok' : 'warn'}">${esc(status.replaceAll('_', ' '))}</span>
+      <span class="status-badge" data-tone="${hostTone}">${esc(hostLabel)}</span>
+    </div>
+  </div>`;
+}
+
+function profileSummaryContent(p) {
+  if (!p) {
+    return `<div class="cc-skel-stack"><span class="cc-skel" style="width:70%;height:16px"></span><span class="cc-skel" style="width:50%;height:16px"></span></div>`;
+  }
   const emailText = p.email || 'Not set';
-  return `<dl class="settings-kv">
-    <div><dt>Email</dt><dd><span title="${esc(emailText)}">${esc(emailText)}</span>${p.email ? `<button type="button" class="cell-expand-btn" data-do="inspectText" data-title="Email address" data-full="${esc(p.email)}" aria-label="View full email">View</button>` : ''}</dd></div>
-    <div><dt>Phone</dt><dd><span>${esc(p.phone || 'Not set')}</span><a class="kv-link" href="#/member/settings">Update</a></dd></div>
-    <div><dt>Status</dt><dd><span class="status-badge" data-tone="${status === 'ACTIVE' ? 'ok' : 'warn'}">${esc(status.replaceAll('_', ' '))}</span></dd></div>
-    <div><dt>Host</dt><dd><span class="status-badge" data-tone="${hostTone}">${esc(hostLabel)}</span></dd></div>
+  return `<dl class="profile-info-list">
+    <div><dt>Email</dt><dd title="${esc(emailText)}">${esc(emailText)}</dd></div>
+    <div><dt>Phone</dt><dd>${esc(p.phone || 'Not set')}</dd></div>
   </dl>`;
 }
 
 export function syncProfileSummary(data) {
+  const idBox = $('#profile-identity');
+  if (idBox) idBox.innerHTML = profileIdentityContent(data);
   const box = $('#profile-overview');
-  if (!box) return;
-  box.innerHTML = profileSummaryContent(data);
+  if (box) box.innerHTML = profileSummaryContent(data);
   paint();
 }
 
 export const profile = () => {
   const cached = peekProfile();
-  return `<div class="profile-columns">
-    <section class="panel profile-card">
-      ${form(
-        'profile',
-        `<div class="profile-avatar-row">
-          <label class="portrait"><span>${icon('user-round', 26)}<img data-preview="avatarFile" hidden alt="Profile photo"></span><span class="photo-btn">${icon('upload', 14)} Photo</span><input type="file" name="avatarFile" accept="image/jpeg,image/png,image/webp"></label>
-        </div>` +
-          `<div class="profile-fields-row">${field('Display name', 'fullName', '', 'text', 'maxlength="60" autocomplete="name"')}${field('Username', 'username', '', 'text', 'required maxlength="50" autocomplete="username"')}</div>`,
-        'Save',
-      )}
-    </section>
-    <section class="panel profile-card profile-details-card">
+  return `<div class="profile-shell">
+    <aside class="panel profile-sidebar">
+      <div id="profile-identity">${profileIdentityContent(cached)}</div>
       <div id="profile-overview">${profileSummaryContent(cached)}</div>
       <div class="profile-foot">${btn(icon('log-out', 15) + ' Sign out', 'signOut', '', 'danger-outline')}</div>
-    </section>
+    </aside>
+    <div class="profile-grid">
+      <section class="panel profile-section">
+        <div class="profile-pane-head">
+          <h2>Public profile</h2>
+          <p>Update how your name, username, and photo appear across Concordia.</p>
+        </div>
+        ${form(
+          'profile',
+          `<div class="profile-avatar-row">
+            <label class="portrait"><span>${icon('user-round', 22)}<img data-preview="avatarFile" hidden alt="Profile photo"></span><span class="photo-btn">${icon('upload', 14)} Change photo</span><input type="file" name="avatarFile" accept="image/jpeg,image/png,image/webp"></label>
+            <small class="profile-photo-hint">JPG, PNG or WebP. Portrait photos crop from the top.</small>
+          </div>` +
+            `<div class="profile-fields-row">${field('Display name', 'fullName', '', 'text', 'maxlength="60" autocomplete="name"')}${field('Username', 'username', '', 'text', 'required maxlength="50" autocomplete="username"')}</div>`,
+          'Save changes',
+        )}
+      </section>
+      ${settingsSections()}
+    </div>
   </div>`;
 };
 export const favorites = () =>
