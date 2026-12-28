@@ -209,6 +209,29 @@ async function refresh(root) {
     $('button', root).onclick = () => refresh(root);
   }
 }
+function gameDetailsHtml(row) {
+  try {
+    const data = JSON.parse(row.details || '{}');
+    if (Array.isArray(data.segments))
+      return `<div class="game-preview-list stack">${data.segments
+        .map(
+          (s) =>
+            `<p><strong>${esc(s.label)}</strong> · ${esc(s.coinReward)} coins · ${esc((s.basisPoints / 100).toFixed(2))}%</p>`,
+        )
+        .join('')}</div>`;
+    if (Array.isArray(data.questions))
+      return `<div class="game-preview-list stack">${data.questions
+        .map((q, i) => {
+          const opts = Array.isArray(q.choices) ? q.choices : Array.isArray(q.options) ? q.options : null;
+          const meta = q.direction
+            ? ` · ${esc(q.direction)} (${esc(q.row)}, ${esc(q.column)})`
+            : '';
+          return `<section><strong>${i + 1}. ${esc(q.prompt)}</strong>${opts ? '<ol>' + opts.map((o) => '<li>' + esc(o) + '</li>').join('') + '</ol>' : ''}<p>Answer: ${esc(q.answer ?? q.correct)}${meta}</p></section>`;
+        })
+        .join('')}</div>`;
+  } catch {}
+  return row.details ? `<p class="review-note">${esc(row.details)}</p>` : '';
+}
 function review(root, row, allowed, columns = []) {
   const view = root.dataset.records;
   const modalTitles = {
@@ -227,7 +250,9 @@ function review(root, row, allowed, columns = []) {
   const note =
     view === 'withdrawals' && !row.details && row.cells[2]
       ? `Destination: ${row.cells[2]}`
-      : row.details;
+      : view === 'games'
+        ? ''
+        : row.details;
   const fmtVal = (v) => {
     const s = String(v ?? '');
     const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z$/.exec(s);
@@ -245,16 +270,51 @@ function review(root, row, allowed, columns = []) {
           .filter(Boolean)
           .join('')}</dl>`
       : '';
-  const meta = [note, summary(view, row), row.evidenceSummary]
-    .filter(Boolean)
-    .map((line) => `<p class="review-note">${esc(line)}</p>`)
-    .join('');
+  const meta =
+    (view === 'games' ? gameDetailsHtml(row) : '') +
+    [note, summary(view, row), row.evidenceSummary]
+      .filter(Boolean)
+      .map((line) => `<p class="review-note">${esc(line)}</p>`)
+      .join('');
+  const editableGame =
+    view === 'games' &&
+    row.status === 'DRAFT' &&
+    ['MILLIONAIRE', 'CROSSWORD'].includes(row.kind);
   const d = modal(
     modalTitles[view] || 'Review record',
-    `<div class="review-summary"><div class="review-head"><h3>${esc(heading)}</h3></div>${fieldsHtml}${meta}${(row.history || []).map((h) => '<p class="review-note">' + esc(h.reason) + '</p>').join('')}</div><form method="post" class="stack">
+    `<div class="review-summary"><div class="review-head"><h3>${esc(heading)}</h3></div>${fieldsHtml}${meta}${(row.history || []).map((h) => '<p class="review-note">' + esc(h.reason) + '</p>').join('')}</div>${editableGame ? '<button type="button" class="outline" data-edit-game>Edit draft questions</button>' : ''}<form method="post" class="stack">
  <label>Decision<select required name="decision"><option value="">Choose an action</option>${allowed.map((k) => `<option value="${k}">${view === 'refunds' && k === 'RECONCILE' && row.unknownOutcome ? 'Confirmed not posted · retry' : choices[view][k]}</option>`).join('')}</select></label>
  ${area('Reason', 'reason', '', 'required maxlength="300"')}<button class="primary" type="submit">Confirm decision</button><p class="feedback" role="status"></p></form>`,
   );
+  const editGameBtn = $('[data-edit-game]', d);
+  if (editGameBtn) {
+    editGameBtn.onclick = () => {
+      try {
+        const parsed = JSON.parse(row.details || '{}');
+        if (!Array.isArray(parsed.questions) || !parsed.questions.length) throw new Error();
+        d.close();
+        document.dispatchEvent(
+          new CustomEvent('editgamedraft', {
+            detail: {
+              draft: {
+                id: row.id,
+                kind: row.kind,
+                gameType: row.kind === 'MILLIONAIRE' ? '0' : '1',
+                title: row.topic || row.cells[1] || '',
+                maxRewardCoins: row.cap ?? row.cells[2] ?? 10,
+                questions: parsed.questions,
+              },
+              onDone: () => {
+                if (root.isConnected) refresh(root, true);
+              },
+            },
+          }),
+        );
+      } catch {
+        toast('Unable to open draft editor.');
+      }
+    };
+  }
   for (const appeal of [false, true]) {
     if (!(appeal ? row.hasAppealEvidence : row.hasEvidence)) continue;
     const show = document.createElement('button');

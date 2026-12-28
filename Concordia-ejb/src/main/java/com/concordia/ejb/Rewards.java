@@ -99,19 +99,7 @@ FROM Achievements a WHERE a.IsActive=1
         d.allow("MODERATOR");
         switch (op) {
             case "games.saveWheel":
-                var segments = d.input.getJsonArray("segments");
-                int total = 0;
-                for (var s : segments.getValuesAs(JsonObject.class)) {
-                    int odds = s.getInt("basisPoints"), reward = s.getInt("coinReward");
-                    check(
-                            !s.getString("label").isBlank()
-                                    && odds > 0
-                                    && odds <= 10000
-                                    && reward >= 0
-                                    && reward <= 10);
-                    total = Math.addExact(total, odds);
-                }
-                check(total == 10000);
+                ManualGame.validateWheel(d.input.getJsonArray("segments"));
                 d.update(
                         "INSERT"
                             + " MiniGameConfigs(CreatedBy,GameType,Title,ContentJson,MaxRewardCoins,IsActive)"
@@ -123,6 +111,8 @@ FROM Achievements a WHERE a.IsActive=1
                 return Assistant.generate(d);
             case "games.manual":
                 return ManualGame.manual(d);
+            case "games.updateDraft":
+                return ManualGame.updateDraft(d);
             case "games.publish":
                 check("on".equals(d.s("reviewed")));
                 var data = Tokens.read(d, "preview", d.s("previewId"));

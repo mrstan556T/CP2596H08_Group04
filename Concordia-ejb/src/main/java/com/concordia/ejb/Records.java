@@ -119,9 +119,10 @@ ORDER BY a.LogID DESC
                             "Game|Title|Coin cap|Status",
                             d.rows(
                                     """
-SELECT GameID id,GameType c0,Title c1,MaxRewardCoins c2,IIF(IsActive=1,'Published','Inactive') c3,
+SELECT GameID id,GameType c0,COALESCE(NULLIF(PromptIdea,''),Title) c1,MaxRewardCoins c2,IIF(IsActive=1,'Published','Inactive') c3,
+GameType kind,COALESCE(NULLIF(PromptIdea,''),Title) topic,MaxRewardCoins cap,
 IIF(IsActive=1,'ACTIVE','DRAFT') status,CONVERT(bit,ISJSON(ContentJson)) validated,
-IIF(IsActive=0 AND GameType='LUCKY_WHEEL','PUBLISH','') choices,ContentJson details
+IIF(IsActive=0,'PUBLISH','') choices,ContentJson details
 FROM MiniGameConfigs ORDER BY GameID DESC
 """));
             case "offers" ->
@@ -322,13 +323,24 @@ AND (ModeratedBy=? OR ModeratedBy IS NULL) AND Lifecycle IN ('UPCOMING','ONGOING
                                 == 1);
                 break;
             case "games":
-                check(
-                        action.equals("PUBLISH")
-                                && !d.one(
-                                                "SELECT GameID id FROM MiniGameConfigs WHERE"
-                                                        + " GameID=? AND GameType='LUCKY_WHEEL'",
-                                                id)
-                                        .isEmpty());
+                var gameDraft =
+                        d.one(
+                                "SELECT GameID id,GameType kind,ContentJson content,MaxRewardCoins"
+                                    + " cap FROM MiniGameConfigs WITH(UPDLOCK,HOLDLOCK) WHERE"
+                                    + " GameID=? AND IsActive=0",
+                                id);
+                check(action.equals("PUBLISH") && !gameDraft.isEmpty());
+                var parsed = parse(gameDraft.getString("content"));
+                String gKind = gameDraft.getString("kind");
+                if ("LUCKY_WHEEL".equals(gKind))
+                    ManualGame.validateWheel(parsed.getJsonArray("segments"));
+                else {
+                    check(Set.of("MILLIONAIRE", "CROSSWORD").contains(gKind));
+                    int gCap = gameDraft.getInt("cap");
+                    check(gCap >= 0 && gCap <= 10);
+                    ManualGame.validateQuestions(
+                            "MILLIONAIRE".equals(gKind), parsed.getJsonArray("questions"));
+                }
                 Rewards.publish(d, id);
                 break;
             case "offers":
