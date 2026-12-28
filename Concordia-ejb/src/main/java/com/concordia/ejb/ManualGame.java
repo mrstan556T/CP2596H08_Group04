@@ -7,42 +7,59 @@ import jakarta.json.*;
 
 import java.util.*;
 
-/** Validate a manually authored question set before moderator publication. */
+/** Validate manually authored and edited question sets before moderator publication. */
 final class ManualGame {
-    static JsonObject manual(Db d) throws Exception {
-        d.allow("MODERATOR");
-        boolean quiz = "0".equals(d.s("gameType"));
-        check(quiz || "1".equals(d.s("gameType")));
-        int cap = Integer.parseInt(d.s("maxRewardCoins"));
-        check(cap >= 0 && cap <= 10);
-        String topic = d.required("title", 100);
-        var questions = d.input.getJsonArray("questions");
-        check(!questions.isEmpty() && questions.size() <= 20);
+    static void validateWheel(JsonArray segments) {
+        check(segments != null && !segments.isEmpty());
+        int total = 0;
+        for (var s : segments.getValuesAs(JsonObject.class)) {
+            int odds = s.getInt("basisPoints"), reward = s.getInt("coinReward");
+            check(
+                    !s.getString("label").isBlank()
+                            && odds > 0
+                            && odds <= 10000
+                            && reward >= 0
+                            && reward <= 10);
+            total = Math.addExact(total, odds);
+        }
+        check(total == 10000);
+    }
+
+    static JsonArray validateQuestions(boolean quiz, JsonArray questions) {
+        check(questions != null && !questions.isEmpty() && questions.size() <= 20);
         var clean = Json.createArrayBuilder();
         Map<Integer, Character> letters = new HashMap<>();
         for (var q : questions.getValuesAs(JsonObject.class)) {
-            String text = q.getString("prompt");
-            check(!text.isBlank());
+            String text = q.getString("prompt").trim();
+            check(!text.isBlank() && text.length() <= 300);
             if (quiz) {
                 var options = q.getJsonArray("choices");
                 int n = q.getInt("correct");
-                check(options.size() == 4 && new HashSet<>(options).size() == 4);
-                for (var s : options.getValuesAs(JsonString.class)) check(!s.getString().isBlank());
+                check(options != null && options.size() == 4 && n >= 0 && n < 4);
+                var trimmed = Json.createArrayBuilder();
+                Set<String> seen = new HashSet<>();
+                for (var s : options.getValuesAs(JsonString.class)) {
+                    String opt = s.getString().trim();
+                    check(!opt.isBlank() && opt.length() <= 200 && seen.add(opt));
+                    trimmed.add(opt);
+                }
+                var built = trimmed.build();
                 clean.add(
                         json(
                                 "prompt",
                                 text,
                                 "choices",
-                                options,
+                                built,
                                 "options",
-                                options,
+                                built,
                                 "correct",
                                 n,
                                 "answer",
-                                options.getString(n)));
+                                built.getString(n)));
             } else {
                 int x = q.getInt("column"), y = q.getInt("row");
-                String word = q.getString("correct"), dir = q.getString("direction");
+                String word = q.getString("correct").trim().toUpperCase(Locale.ROOT),
+                        dir = q.getString("direction").trim().toUpperCase(Locale.ROOT);
                 check(
                         x >= 0
                                 && y >= 0
@@ -73,7 +90,17 @@ final class ManualGame {
                 }
             }
         }
-        var items = clean.build();
+        return clean.build();
+    }
+
+    static JsonObject manual(Db d) throws Exception {
+        d.allow("MODERATOR");
+        boolean quiz = "0".equals(d.s("gameType"));
+        check(quiz || "1".equals(d.s("gameType")));
+        int cap = Integer.parseInt(d.s("maxRewardCoins"));
+        check(cap >= 0 && cap <= 10);
+        String topic = d.required("title", 100);
+        var items = validateQuestions(quiz, d.input.getJsonArray("questions"));
         int id =
                 d.one(
                                 """
@@ -87,6 +114,66 @@ OUTPUT INSERTED.GameID id VALUES(?,?,?,?,?,?,0)
                                 json("questions", items).toString(),
                                 cap)
                         .getInt("id");
-        return json("questions", items, "previewId", Tokens.issue(d, "preview", json("id", id)));
+        return json(
+                "id",
+                id,
+                "gameType",
+                quiz ? "0" : "1",
+                "title",
+                topic,
+                "maxRewardCoins",
+                cap,
+                "questions",
+                items,
+                "previewId",
+                Tokens.issue(d, "preview", json("id", id)));
+    }
+
+    static JsonObject updateDraft(Db d) throws Exception {
+        d.allow("MODERATOR");
+        int id =
+                !d.s("previewId").isEmpty()
+                        ? Tokens.read(d, "preview", d.s("previewId")).getInt("id")
+                        : d.id("gameId");
+        var draft =
+                d.one(
+                        "SELECT GameID id,GameType kind FROM MiniGameConfigs WITH(UPDLOCK,HOLDLOCK)"
+                                + " WHERE GameID=? AND IsActive=0",
+                        id);
+        if (draft.isEmpty()) throw new Unavailable("Draft not found or already published.");
+        String kind = draft.getString("kind");
+        boolean quiz = "MILLIONAIRE".equals(kind);
+        check(quiz || "CROSSWORD".equals(kind));
+        if (!d.s("gameType").isEmpty()) check(d.s("gameType").equals(quiz ? "0" : "1"));
+        int cap = Integer.parseInt(d.s("maxRewardCoins"));
+        check(cap >= 0 && cap <= 10);
+        String topic = d.required("title", 100);
+        var items = validateQuestions(quiz, d.input.getJsonArray("questions"));
+        check(
+                d.update(
+                                "UPDATE MiniGameConfigs SET"
+                                    + " PromptIdea=?,ContentJson=?,MaxRewardCoins=? WHERE GameID=?"
+                                    + " AND IsActive=0",
+                                topic,
+                                json("questions", items).toString(),
+                                cap,
+                                id)
+                        == 1);
+        d.audit("EDIT_DRAFT", "MiniGameConfigs", id);
+        return json(
+                "id",
+                id,
+                "status",
+                "SAVED",
+                "gameType",
+                quiz ? "0" : "1",
+                "title",
+                topic,
+                "maxRewardCoins",
+                cap,
+                "questions",
+                items,
+                "previewId",
+                Tokens.issue(d, "preview", json("id", id)));
     }
 }

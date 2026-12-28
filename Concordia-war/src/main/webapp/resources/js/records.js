@@ -155,14 +155,70 @@ async function refresh(root) {
     $('button', root).onclick = () => refresh(root);
   }
 }
+function gameDetailsHtml(row) {
+  try {
+    const data = JSON.parse(row.details || '{}');
+    if (Array.isArray(data.segments))
+      return `<div class="game-preview-list stack">${data.segments
+        .map(
+          (s) =>
+            `<p><strong>${esc(s.label)}</strong> · ${esc(s.coinReward)} coins · ${esc((s.basisPoints / 100).toFixed(2))}%</p>`,
+        )
+        .join('')}</div>`;
+    if (Array.isArray(data.questions))
+      return `<div class="game-preview-list stack">${data.questions
+        .map((q, i) => {
+          const opts = Array.isArray(q.choices) ? q.choices : Array.isArray(q.options) ? q.options : null;
+          const meta = q.direction
+            ? ` · ${esc(q.direction)} (${esc(q.row)}, ${esc(q.column)})`
+            : '';
+          return `<section><strong>${i + 1}. ${esc(q.prompt)}</strong>${opts ? '<ol>' + opts.map((o) => '<li>' + esc(o) + '</li>').join('') + '</ol>' : ''}<p>Answer: ${esc(q.answer ?? q.correct)}${meta}</p></section>`;
+        })
+        .join('')}</div>`;
+  } catch {}
+  return `<p>${esc(row.details)}</p>`;
+}
 function review(root, row, allowed) {
   const view = root.dataset.records;
+  const editableGame =
+    view === 'games' &&
+    row.status === 'DRAFT' &&
+    ['MILLIONAIRE', 'CROSSWORD'].includes(row.kind);
   const d = modal(
     'Review record',
-    `<strong>${esc(row.cells[0])}</strong><p>${esc(row.details)}</p><p>${esc(summary(view, row))}</p><p>${esc(row.evidenceSummary)}</p>${(row.history || []).map((h) => '<p>' + esc(h.reason) + '</p>').join('')}<form method="post" class="stack">
+    `<strong>${esc(row.cells[0])}${view === 'games' && row.cells[1] ? ' · ' + esc(row.cells[1]) : ''}</strong>${view === 'games' ? gameDetailsHtml(row) : '<p>' + esc(row.details) + '</p>'}<p>${esc(summary(view, row))}</p><p>${esc(row.evidenceSummary)}</p>${(row.history || []).map((h) => '<p>' + esc(h.reason) + '</p>').join('')}${editableGame ? '<button type="button" data-edit-game>Edit draft questions</button>' : ''}<form method="post" class="stack">
  <label>Decision<select required name="decision"><option value="">Choose an action</option>${allowed.map((k) => `<option value="${k}">${view === 'refunds' && k === 'RECONCILE' && row.unknownOutcome ? 'Confirmed not posted · retry' : choices[view][k]}</option>`).join('')}</select></label>
  ${area('Reason', 'reason', '', 'required maxlength="300"')}<button class="primary" type="submit">Confirm decision</button><p class="feedback" role="status"></p></form>`,
   );
+  const editGameBtn = $('[data-edit-game]', d);
+  if (editGameBtn) {
+    editGameBtn.onclick = () => {
+      try {
+        const parsed = JSON.parse(row.details || '{}');
+        if (!Array.isArray(parsed.questions) || !parsed.questions.length) throw new Error();
+        d.close();
+        document.dispatchEvent(
+          new CustomEvent('editgamedraft', {
+            detail: {
+              draft: {
+                id: row.id,
+                kind: row.kind,
+                gameType: row.kind === 'MILLIONAIRE' ? '0' : '1',
+                title: row.topic || row.cells[1] || '',
+                maxRewardCoins: row.cap ?? row.cells[2] ?? 10,
+                questions: parsed.questions,
+              },
+              onDone: () => {
+                if (root.isConnected) refresh(root);
+              },
+            },
+          }),
+        );
+      } catch {
+        toast('Unable to open draft editor.');
+      }
+    };
+  }
   for (const appeal of [false, true]) {
     if (!(appeal ? row.hasAppealEvidence : row.hasEvidence)) continue;
     const show = document.createElement('button');

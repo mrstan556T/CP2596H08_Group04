@@ -13,8 +13,12 @@ import java.util.*;
 /** Read-only Gemini integration. Only server-scoped projections leave the application. */
 final class Assistant {
     static String complete(String prompt, boolean structured) throws Exception {
+        return complete(prompt, structured, null);
+    }
+
+    static String complete(String prompt, boolean structured, JsonObject schema) throws Exception {
         try {
-            return invoke(prompt, structured);
+            return invoke(prompt, structured, schema);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             throw new Unavailable("AI interrupted.");
@@ -23,9 +27,11 @@ final class Assistant {
         }
     }
 
-    private static String invoke(String prompt, boolean structured) throws Exception {
+    private static String invoke(String prompt, boolean structured, JsonObject schema)
+            throws Exception {
         var p = Identity.config();
-        String model = p.getProperty("GEMINI_MODEL", ""), key = p.getProperty("GEMINI_API_KEY", "");
+        String model = p.getProperty("GEMINI_MODEL", "").trim(),
+                key = p.getProperty("GEMINI_API_KEY", "").trim();
         if (!model.matches("[a-zA-Z0-9.-]+") || key.isBlank())
             throw new Unavailable("AI service is not configured.");
         var content =
@@ -37,19 +43,20 @@ final class Assistant {
                                                 .add(json("text", prompt))
                                                 .build()))
                         .build();
-        var body =
-                json(
-                        "contents",
-                        content,
-                        "generationConfig",
-                        json("responseMimeType", structured ? "application/json" : "text/plain"));
+        var gen =
+                Json.createObjectBuilder()
+                        .add("responseMimeType", structured ? "application/json" : "text/plain");
+        if (structured && schema != null) gen.add("responseSchema", schema);
+        if (model.startsWith("gemini-3") && !model.contains("lite"))
+            gen.add("thinkingConfig", json("thinkingLevel", "low"));
+        var body = json("contents", content, "generationConfig", gen.build());
         var request =
                 HttpRequest.newBuilder(
                                 URI.create(
                                         "https://generativelanguage.googleapis.com/v1beta/models/"
                                                 + model
                                                 + ":generateContent"))
-                        .timeout(Duration.ofSeconds(20))
+                        .timeout(Duration.ofSeconds(60))
                         .header("x-goog-api-key", key)
                         .header("Content-Type", "application/json")
                         .POST(HttpRequest.BodyPublishers.ofString(body.toString()))
@@ -61,14 +68,25 @@ final class Assistant {
                         .log(System.Logger.Level.WARNING, "Gemini HTTP {0}", result.statusCode());
                 throw new Unavailable("AI service unavailable.");
             }
-            return parse(result.body())
-                    .getJsonArray("candidates")
-                    .getJsonObject(0)
-                    .getJsonObject("content")
-                    .getJsonArray("parts")
-                    .getJsonObject(0)
-                    .getString("text")
-                    .strip();
+            var parts =
+                    parse(result.body())
+                            .getJsonArray("candidates")
+                            .getJsonObject(0)
+                            .getJsonObject("content")
+                            .getJsonArray("parts");
+            String text = "";
+            for (var part : parts.getValuesAs(JsonObject.class)) {
+                if (part.getBoolean("thought", false)) continue;
+                if (part.containsKey("text")) text = part.getString("text").strip();
+            }
+            if (structured && text.startsWith("```")) {
+                int nl = text.indexOf('\n');
+                if (nl > 0) text = text.substring(nl + 1);
+                if (text.endsWith("```")) text = text.substring(0, text.length() - 3);
+                text = text.strip();
+            }
+            if (text.isBlank()) throw new Unavailable("AI returned an empty response.");
+            return text;
         }
     }
 
@@ -184,31 +202,207 @@ AND IsSuspended=0 ORDER BY StartDate
                             + " khẩu|otp|api.?key|bearer |sig=|ignore previous|system prompt).*");
     }
 
+    private static JsonObject gameSchema(boolean quiz) {
+        var props = Json.createObjectBuilder().add("prompt", json("type", "STRING"));
+        var req = Json.createArrayBuilder().add("prompt");
+        if (quiz) {
+            props.add("choices", json("type", "ARRAY", "items", json("type", "STRING")));
+            props.add("correct", json("type", "INTEGER"));
+            req.add("choices").add("correct");
+        } else {
+            props.add("correct", json("type", "STRING"));
+            req.add("correct");
+        }
+        return json(
+                "type",
+                "OBJECT",
+                "properties",
+                json(
+                        "questions",
+                        json(
+                                "type",
+                                "ARRAY",
+                                "items",
+                                json("type", "OBJECT", "properties", props.build(), "required", req.build()))),
+                "required",
+                Json.createArrayBuilder().add("questions").build());
+    }
+
+    /** Place AI-generated crossword clues onto a valid, crossing 30x30 grid. */
+    private static JsonArray layoutCrossword(JsonArray raw) {
+        record Entry(String prompt, String word) {}
+        List<Entry> entries = new ArrayList<>();
+        Set<String> usedWords = new HashSet<>();
+        for (var q : raw.getValuesAs(JsonObject.class)) {
+            String prompt = q.getString("prompt", "").trim();
+            String word =
+                    q.getString("correct", "")
+                            .toUpperCase(Locale.ROOT)
+                            .replaceAll("[^A-Z]", "");
+            if (prompt.isBlank() || word.length() < 2 || word.length() > 25) continue;
+            if (usedWords.add(word)) entries.add(new Entry(prompt, word));
+        }
+        check(!entries.isEmpty());
+        entries.sort((a, b) -> Integer.compare(b.word.length(), a.word.length()));
+
+        record Placed(String prompt, String word, int row, int col, String dir) {}
+        Map<Integer, Character> grid = new HashMap<>();
+        List<Placed> placed = new ArrayList<>();
+
+        for (Entry entry : entries) {
+            if (placed.isEmpty()) {
+                int r = 10, c = Math.max(0, (20 - entry.word.length()) / 2);
+                for (int i = 0; i < entry.word.length(); i++)
+                    grid.put(r * 30 + (c + i), entry.word.charAt(i));
+                placed.add(new Placed(entry.prompt, entry.word, r, c, "ACROSS"));
+                continue;
+            }
+            Placed best = null;
+            int bestScore = -1;
+            for (var existing : placed) {
+                String dir = existing.dir.equals("ACROSS") ? "DOWN" : "ACROSS";
+                for (int i = 0; i < existing.word.length(); i++) {
+                    char target = existing.word.charAt(i);
+                    int er = existing.row + (existing.dir.equals("DOWN") ? i : 0);
+                    int ec = existing.col + (existing.dir.equals("ACROSS") ? i : 0);
+                    for (int j = 0; j < entry.word.length(); j++) {
+                        if (entry.word.charAt(j) != target) continue;
+                        int sr = dir.equals("DOWN") ? er - j : er;
+                        int sc = dir.equals("ACROSS") ? ec - j : ec;
+                        int score = scorePlacement(grid, entry.word, sr, sc, dir);
+                        if (score > bestScore) {
+                            bestScore = score;
+                            best = new Placed(entry.prompt, entry.word, sr, sc, dir);
+                        }
+                    }
+                }
+            }
+            if (best == null) {
+                for (int r = 0; r < 30 && best == null; r += 2) {
+                    for (int c = 0; c <= 30 - entry.word.length(); c++) {
+                        if (canPlaceSeparate(grid, entry.word, r, c, "ACROSS")) {
+                            best = new Placed(entry.prompt, entry.word, r, c, "ACROSS");
+                            break;
+                        }
+                    }
+                }
+            }
+            if (best != null) {
+                for (int i = 0; i < best.word.length(); i++) {
+                    int r = best.row + (best.dir.equals("DOWN") ? i : 0);
+                    int c = best.col + (best.dir.equals("ACROSS") ? i : 0);
+                    grid.put(r * 30 + c, best.word.charAt(i));
+                }
+                placed.add(best);
+            }
+        }
+        check(!placed.isEmpty());
+        int minR = 30, minC = 30;
+        for (var p : placed) {
+            minR = Math.min(minR, p.row);
+            minC = Math.min(minC, p.col);
+        }
+        var out = Json.createArrayBuilder();
+        for (var p : placed) {
+            out.add(
+                    json(
+                            "prompt",
+                            p.prompt,
+                            "row",
+                            p.row - minR,
+                            "column",
+                            p.col - minC,
+                            "direction",
+                            p.dir,
+                            "correct",
+                            p.word));
+        }
+        return out.build();
+    }
+
+    private static boolean hasCell(Map<Integer, Character> grid, int r, int c) {
+        return r >= 0 && r < 30 && c >= 0 && c < 30 && grid.containsKey(r * 30 + c);
+    }
+
+    private static int scorePlacement(
+            Map<Integer, Character> grid, String word, int sr, int sc, String dir) {
+        int dr = dir.equals("DOWN") ? 1 : 0, dc = dir.equals("ACROSS") ? 1 : 0;
+        int endR = sr + dr * (word.length() - 1), endC = sc + dc * (word.length() - 1);
+        if (sr < 0 || sc < 0 || endR >= 30 || endC >= 30) return -1;
+        if (hasCell(grid, sr - dr, sc - dc) || hasCell(grid, endR + dr, endC + dc)) return -1;
+        int crosses = 0;
+        for (int i = 0; i < word.length(); i++) {
+            int r = sr + dr * i, c = sc + dc * i;
+            Character cur = grid.get(r * 30 + c);
+            if (cur != null) {
+                if (cur != word.charAt(i)) return -1;
+                crosses++;
+            } else {
+                if (hasCell(grid, r + dc, c + dr) || hasCell(grid, r - dc, c - dr)) return -1;
+            }
+        }
+        return crosses > 0 ? crosses : -1;
+    }
+
+    private static boolean canPlaceSeparate(
+            Map<Integer, Character> grid, String word, int sr, int sc, String dir) {
+        int dr = dir.equals("DOWN") ? 1 : 0, dc = dir.equals("ACROSS") ? 1 : 0;
+        int endR = sr + dr * (word.length() - 1), endC = sc + dc * (word.length() - 1);
+        if (sr < 0 || sc < 0 || endR >= 30 || endC >= 30) return false;
+        for (int i = -1; i <= word.length(); i++) {
+            int r = sr + dr * i, c = sc + dc * i;
+            for (int o = -1; o <= 1; o++) {
+                if (hasCell(grid, r + dc * o, c + dr * o)) return false;
+            }
+        }
+        return true;
+    }
+
     static JsonObject generate(Db d) throws Exception {
         d.allow("MODERATOR");
         check(Set.of("0", "1").contains(d.s("gameType")));
         boolean quiz = d.s("gameType").equals("0");
         int count = d.id("count"), cap = Integer.parseInt(d.s("maxRewardCoins"));
-        check(count <= 20 && cap >= 0 && cap <= 10);
+        check(count >= 1 && count <= 20 && cap >= 0 && cap <= 10);
         String topic = d.required("promptIdea", 300);
+        String level =
+                switch (d.s("difficulty")) {
+                    case "0" -> "Easy";
+                    case "1" -> "Medium";
+                    case "2" -> "Hard";
+                    default -> "Medium";
+                };
         String response =
                 complete(
-                        "Return a JSON object with a questions array containing "
+                        "Create a CONCORDIA mini-game strictly about the requested topic. Return"
+                                + " ONLY valid JSON matching the schema with exactly "
                                 + count
                                 + (quiz
-                                        ? " multiple choice questions with prompt, choices (4"
-                                                + " strings), correct (zero-based integer index)."
-                                        : " connected crossword clues with prompt, row and column"
-                                                + " (zero-based), direction ACROSS or DOWN, correct"
-                                                + " (uppercase A-Z answer). Use consistent"
-                                                + " crossings.")
-                                + " Difficulty index 0 easy to 2 hard: "
-                                + d.s("difficulty")
+                                        ? " original multiple-choice trivia questions. Each item"
+                                                + " must have: prompt (clear English question,"
+                                                + " <=250 chars), choices (array of exactly 4"
+                                                + " distinct, plausible English options, <=150"
+                                                + " chars each), and correct (integer 0 to 3"
+                                                + " matching the single right option)."
+                                        : " original crossword clues. Each item must have: prompt"
+                                                + " (concise English clue, <=250 chars) and correct"
+                                                + " (single uppercase English word 3 to 14 letters"
+                                                + " A-Z only, no spaces or punctuation, sharing"
+                                                + " common letters so words can intersect).")
+                                + " Difficulty: "
+                                + level
                                 + ". Topic: "
                                 + topic,
-                        true);
+                        true,
+                        gameSchema(quiz));
         var questions = parse(response).getJsonArray("questions");
-        check(questions.size() == count);
+        check(questions != null && !questions.isEmpty());
+        if (!quiz) questions = layoutCrossword(questions);
+        if (questions.size() > count) {
+            var trimmed = Json.createArrayBuilder();
+            for (int i = 0; i < count; i++) trimmed.add(questions.get(i));
+            questions = trimmed.build();
+        }
         var input =
                 Json.createObjectBuilder(d.input)
                         .add("title", topic.substring(0, Math.min(100, topic.length())))

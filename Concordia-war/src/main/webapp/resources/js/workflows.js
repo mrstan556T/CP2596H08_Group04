@@ -1,6 +1,7 @@
 import { mountRecords } from './records.js';
 import { request } from './gateway.js';
-import { actions, forms, modal, btn, field, form, toast, esc, $, showUnavailable } from './ui.js';
+import { collectQuestions, openGameEditor, questionCard } from './minigames.js';
+import { actions, forms, modal, btn, field, form, toast, esc, $, assignIds, paint, showUnavailable } from './ui.js';
 
 function bind(key, op, submit, payload = (f) => new FormData(f)) {
   forms[key] = async (f) => {
@@ -89,24 +90,50 @@ bind('generateGame', 'games.generate', (result) => {
     )
   )
     throw new Error();
-  modal(
-    'Review game',
-    form(
-      'publishGame',
-      '<input type="hidden" name="previewId" value="' +
-        esc(result.previewId) +
-        '">' +
-        result.questions
-          .map(
-            (q, i) =>
-              `<section><strong>${i + 1}. ${esc(q.prompt)}</strong>${Array.isArray(q.options) ? '<ol>' + q.options.map((o) => '<li>' + esc(o) + '</li>').join('') + '</ol>' : ''}<p>Answer: ${esc(q.answer)}</p></section>`,
-          )
-          .join('') +
-        '<label class="toggle"><input name="reviewed" type="checkbox" required>I checked every prompt and answer for accuracy before publishing.</label>',
-      'Publish game',
-    ),
-  );
+  mountRecords();
+  openGameEditor(result);
 });
+forms.manualGame = async (f) => {
+  const button = $('button[type=submit]', f);
+  if (button.disabled) return;
+  const output = $('.feedback', f);
+  const container = $('.question-editor', f);
+  const quiz = f.elements.manualGameType.value === '0';
+  let questions;
+  try {
+    questions = collectQuestions(container, quiz);
+  } catch (err) {
+    output.textContent = err.message;
+    return;
+  }
+  output.textContent = 'Saving draft…';
+  button.disabled = true;
+  try {
+    const result = await request('games.manual', {
+      gameType: quiz ? '0' : '1',
+      title: f.elements.title.value.trim(),
+      maxRewardCoins: Number(f.elements.maxRewardCoins.value),
+      questions,
+    });
+    if (!f.isConnected) return;
+    if (!result?.previewId || !Array.isArray(result.questions) || !result.questions.length) throw new Error();
+    output.textContent = '';
+    f.reset();
+    container.dataset.quiz = '1';
+    container.innerHTML = questionCard(true, 0);
+    const addBtn = $('[data-do=addQuestion]', f);
+    if (addBtn) addBtn.textContent = 'Add question';
+    assignIds(container);
+    paint();
+    toast('Manual draft saved.');
+    mountRecords();
+    openGameEditor(result);
+  } catch {
+    if (f.isConnected) output.textContent = 'Unable to save manual draft. Check your entries and try again.';
+  } finally {
+    button.disabled = false;
+  }
+};
 bind('publishGame', 'games.publish', saved('PUBLISHED', 'Game published.'));
 bind('generateEvent', 'events.describe', (r, f) => {
   if (!r?.description?.trim()) throw new Error();

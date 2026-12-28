@@ -263,7 +263,8 @@ tr:hover td {
 #sum[data-state='ready'] {
   color: #8bfcc8;
 }
-#slices fieldset {
+#slices fieldset,
+.question-editor .question-item {
   background: var(--paper);
   padding: 16px;
   border-radius: 14px;
@@ -271,6 +272,21 @@ tr:hover td {
 }
 #slices button {
   grid-column: 1/-1;
+}
+dialog.game-editor-dialog {
+  width: min(760px, 95vw);
+  max-height: 92dvh;
+}
+.game-preview-list {
+  max-height: 320px;
+  overflow: auto;
+  background: var(--paper);
+  padding: 14px;
+  border-radius: 12px;
+}
+.game-preview-list ol {
+  margin: 4px 0 6px;
+  padding-left: 20px;
 }
 @media (max-width: 940px) {
   .kpis {
