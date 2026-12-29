@@ -193,7 +193,7 @@ final class Db {
     }
 
     private Boolean hasThemeColor;
-    private Boolean hasContentJson;
+    private String contentJsonCol;
     private Boolean hasCoordinates;
 
     boolean hasThemeColor() throws SQLException {
@@ -205,13 +205,21 @@ final class Db {
         return hasThemeColor;
     }
 
+    String contentJsonColumn() throws SQLException {
+        if (contentJsonCol == null) {
+            var r =
+                    one(
+                            "SELECT CASE"
+                                    + " WHEN COL_LENGTH('dbo.Events','LayoutJson') IS NOT NULL THEN 'LayoutJson'"
+                                    + " WHEN COL_LENGTH('dbo.Events','ContentJson') IS NOT NULL THEN 'ContentJson'"
+                                    + " ELSE '' END col");
+            contentJsonCol = r.getString("col", "");
+        }
+        return contentJsonCol;
+    }
+
     boolean hasContentJson() throws SQLException {
-        if (hasContentJson == null)
-            hasContentJson =
-                    one("SELECT IIF(COL_LENGTH('dbo.Events','ContentJson') IS NOT NULL,1,0) ok")
-                                    .getInt("ok")
-                            == 1;
-        return hasContentJson;
+        return !contentJsonColumn().isEmpty();
     }
 
     boolean hasCoordinates() throws SQLException {
