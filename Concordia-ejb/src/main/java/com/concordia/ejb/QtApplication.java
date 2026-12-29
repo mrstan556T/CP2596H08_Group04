@@ -22,7 +22,12 @@ public class QtApplication {
 
     public JsonValue execute(String op, JsonObject data, int id, String stamp) {
         boolean ai =
-                Set.of("assistant.publicAsk", "assistant.ask", "events.describe", "games.generate")
+                Set.of(
+                                "assistant.publicAsk",
+                                "assistant.ask",
+                                "assistant.eventWizard",
+                                "events.describe",
+                                "games.generate")
                         .contains(op);
         try (var c = Db.azure(source)) {
             var anon = new Db(c, data, 0, "");
@@ -40,6 +45,7 @@ public class QtApplication {
             if (op.equals("assistant.publicAsk")) return Assistant.ask(anon, op);
             if (u.isEmpty()) return json("code", 401, "error", "Sign in to continue.");
 
+            if (op.equals("assistant.eventWizard")) return EventAiBuilder.handle(data, op);
             if (op.equals("assistant.ask") || op.equals("events.describe"))
                 return Assistant.ask(db, op);
             if (op.equals("maps.config")) {
@@ -63,6 +69,8 @@ public class QtApplication {
             return Accounts.handle(db, op, u);
         } catch (Exception ex) {
             context.setRollbackOnly();
+            if (op.equals("assistant.eventWizard") && ex instanceof Unavailable)
+                return json("code", 503, "error", ex.getMessage());
             if (ai && ex instanceof Unavailable)
                 return json("code", 503, "error", "AI is unavailable. You can continue manually.");
             if (ex instanceof Unavailable) return json("code", 409, "error", ex.getMessage());

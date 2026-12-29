@@ -24,7 +24,7 @@ export const pages = {
   games: ['Rewards', games],
   store: ['Redeem', store],
   achievements: ['Achievements', achievements],
-  settings: ['Settings', settings],
+  settings: ['Profile', profile],
   notifications: ['Notifications', notices],
   profile: ['Profile', profile],
   wallet: ['My wallet', wallet],
@@ -131,7 +131,6 @@ export function memberBar(page, guest = false) {
         ${link('wallet', icon('wallet', 14) + '<span>My wallet</span>', page === 'wallet')}
         ${link('notifications', icon('bell', 14) + '<span>Notifications</span>', page === 'notifications')}
         ${link('disputes', icon('life-buoy', 14) + '<span>My cases</span>', page === 'disputes')}
-        ${link('settings', icon('settings', 14) + '<span>Settings</span>', page === 'settings')}
         <hr class="account-menu-sep">
         ${accountControl('plain')}
       </div></details>`

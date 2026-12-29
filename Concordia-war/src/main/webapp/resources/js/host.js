@@ -1,4 +1,4 @@
-import { supportsRequests } from './data.js';
+import { supportsRequests, retryCatalog } from './data.js';
 import { draftTools, draftId, setDraftId, readDraft } from './drafts.js';
 import { request, eventPayload } from './gateway.js';
 import { categoryField } from './categories.js';
@@ -25,7 +25,8 @@ import {
 import { subjects } from './data.js';
 import './poster.js';
 import { cmsCanvasHtml, cmsInspectorHtml, mountCms, renderCmsReadOnly } from './cms.js';
-import { openMapPicker, mountInlineMiniMap } from './map-picker.js';
+import { openMapPicker, mountInlineMiniMap, geocodePlace } from './map-picker.js';
+import { eventAiPanelHtml, toggleEventAiPanel } from './event-ai.js';
 const dateValue = (date) => new Date(+date + 7 * 3600000).toISOString().slice(0, 16);
 const normalizeHexColor = (val, fallback = '#111111') => {
   if (typeof val !== 'string') return fallback;
@@ -59,6 +60,7 @@ export function creator() {
   const start = new Date();
   start.setUTCHours(start.getUTCHours() + 2, 0, 0, 0);
   const controls =
+    btn(icon('sparkles', 14) + ' Create with AI', 'openEventAi', '', 'header-ai-btn') +
     btn('Save draft', 'saveDraft', '', 'header-draft-btn') +
     btn('Publish event', 'publishDirect', '', 'header-publish-btn');
   return `${pageHeader('Create event', 'Step 1 of 2 · Complete the details, then review before submitting.', controls)}
@@ -100,13 +102,16 @@ export function creator() {
   ${cmsCanvasHtml()}
   <input name="contentBlocks" type="hidden" value="[]">
  </div>
- <div class="write-event stack">
+ <div class="sidebar-col">
+  ${eventAiPanelHtml()}
+  <div class="write-event stack">
   <div class="toolbar-head">
    <h2 class="toolbar-title">Event settings</h2>
   </div>
   <fieldset class="stack cover-editor"><legend>Hero appearance</legend>
    <div class="swatches">${[0, 1, 2, 3, 4, 6].map((i) => btn(img(subjects[i][0]), 'coverChoice', i, '', `aria-label="Cover ${subjects[i][1]}" aria-pressed="${!i}"`)).join('')}</div>
    <input name="coverKey" type="hidden" value="2">
+   <input name="bannerUrl" type="hidden" value="">
    <input name="priceLocked" type="hidden"><input name="revisionId" type="hidden"><input name="revisionVersion" type="hidden">
    <label class="file-choice">${icon('image-plus', 15)} Upload banner<input type="file" name="bannerFile" accept="image/jpeg,image/png,image/webp"></label>
   </fieldset>
@@ -137,6 +142,7 @@ export function creator() {
    ${cmsInspectorHtml()}
   </fieldset>
   <p class="feedback" role="status"></p>
+ </div>
  </div></form>`;
 }
 const draft = () => $('[data-form=event]').elements;
@@ -148,6 +154,7 @@ function setCover(src) {
 }
 actions.coverChoice = (i) => {
   draft().bannerFile.value = '';
+  if (draft().bannerUrl) draft().bannerUrl.value = '';
   draft().coverKey.value = subjects[i][0];
   delete draft().title.form.dataset.submissionId;
   const status = $('.draft-status');
@@ -174,6 +181,7 @@ changes.bannerFile = (input) => {
   image.onload = () => {
     if (input.isConnected && input.files[0] === file) {
       draft().coverKey.value = '';
+      if (draft().bannerUrl) draft().bannerUrl.value = '';
       setCover(url);
     } else URL.revokeObjectURL(url);
   };
@@ -207,6 +215,77 @@ actions.pickMap = () => {
         });
       }
     },
+  });
+};
+actions.openEventAi = () => {
+  const formEl = $('[data-form=event]');
+  if (!formEl) return;
+  toggleEventAiPanel(formEl, (draftData) => {
+    const f = formEl.elements;
+    const ev = draftData.event || {};
+    if (ev.title != null) f.title.value = ev.title;
+    if (ev.categoryId && [...f.categoryId.options].some((o) => o.value === ev.categoryId)) {
+      f.categoryId.value = ev.categoryId;
+    }
+    if (ev.themeColor) f.themeColor.value = normalizeHexColor(ev.themeColor);
+    if (ev.startDate) f.startDate.value = ev.startDate;
+    if (ev.endDate) f.endDate.value = ev.endDate;
+    if (ev.venue != null) f.venue.value = ev.venue;
+    if (ev.venue) {
+      geocodePlace(ev.venue).then((pos) => {
+        if (!pos || !f.venue?.isConnected) return;
+        if (f.venueLat) f.venueLat.value = String(pos.lat);
+        if (f.venueLng) f.venueLng.value = String(pos.lng);
+        const box = formEl.querySelector('#venueMiniMap');
+        if (box) {
+          mountInlineMiniMap(box, {
+            lat: pos.lat,
+            lng: pos.lng,
+            editable: true,
+            venueInput: f.venue,
+            onPick: ({ lat, lng, address }) => {
+              if (f.venueLat) f.venueLat.value = String(lat);
+              if (f.venueLng) f.venueLng.value = String(lng);
+              if (address) {
+                f.venue.value = address;
+                f.venue.dispatchEvent(new Event('input', { bubbles: true }));
+              }
+            },
+          });
+        }
+      });
+    }
+    if (ev.description != null) f.description.value = ev.description;
+    if (ev.maxCapacity != null) f.maxCapacity.value = String(ev.maxCapacity);
+    if (ev.terms != null) f.terms.value = ev.terms;
+    if (ev.pricingType != null) {
+      f.pricingType.value = String(ev.pricingType);
+      changes.pricingType(f.pricingType);
+      if (Number(ev.pricingType) === 1 && ev.ticketPrice != null) {
+        f.ticketPrice.value = String(ev.ticketPrice);
+      }
+    }
+    if (ev.coverUrl) {
+      f.bannerFile.value = '';
+      if (ev.coverUrl.startsWith('resources/assets/')) {
+        const m = ev.coverUrl.match(/resources\/assets\/(\w+)\.jpg/);
+        if (m) f.coverKey.value = m[1];
+        if (f.bannerUrl) f.bannerUrl.value = '';
+      } else {
+        f.coverKey.value = '';
+        if (f.bannerUrl) f.bannerUrl.value = ev.coverUrl;
+      }
+      setCover(ev.coverUrl);
+    }
+    if (Array.isArray(draftData.blocks)) {
+      f.contentBlocks.value = JSON.stringify(draftData.blocks);
+      formEl.dispatchEvent(new Event('cms-reload'));
+    }
+    // Sync custom dropdown labels & live hero preview
+    formEl.querySelectorAll('select[name="pricingType"], select[name="categoryId"]').forEach((sel) => {
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    formEl.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
 actions.idea = () =>
@@ -773,7 +852,12 @@ actions.publishDirect = async (_, button) => {
       form.remove();
       saved = undefined;
       setDraftId(undefined);
-      actions.navigate(response.status === 'PUBLISHED' ? 'events/' + encodeURIComponent(response.id) : 'member/events');
+      if (response.status === 'PUBLISHED') {
+        await retryCatalog();
+        actions.navigate('events/' + encodeURIComponent(response.id));
+      } else {
+        actions.navigate('member/events');
+      }
     }
     toast(response.status === 'PUBLISHED' ? 'Event published.' : 'Event sent for review.');
   } catch (error) {

@@ -83,6 +83,57 @@ const alerts = [
   ['10% of seats remaining', 'low'],
   ['Registration reopens', 'reopen'],
 ];
+export const settingsSections = () =>
+  `<div class="profile-two-col">
+    <section class="panel profile-section">
+      <div class="profile-pane-head">
+        <h2>Event reminders</h2>
+        <p>Choose when to be notified about upcoming events.</p>
+      </div>
+      ${form(
+        'alerts',
+        alerts.map(([label, key]) => toggle(label, key)).join('') +
+          '<p class="profile-pane-note">Essential ticket and payment alerts always stay on.</p>',
+        'Save preferences',
+      )}
+    </section>
+    <section class="panel profile-section">
+      <div class="profile-pane-head">
+        <h2>Phone number</h2>
+        <p>Confirm your current password to update your phone number.</p>
+      </div>
+      ${form(
+        'contact',
+        '<input type="text" name="usernameHint" autocomplete="username" hidden aria-hidden="true" tabindex="-1">' +
+          password('Current password', 'currentPassword', 'autocomplete="current-password"') +
+          field('New phone', 'phone', '', 'tel', 'required autocomplete="tel"'),
+        'Update phone',
+      )}
+    </section>
+  </div>
+  <section class="panel profile-section profile-password-section">
+    <div class="profile-pane-head">
+      <h2>Change password</h2>
+      <p>A verification code is sent before applying your new password.</p>
+    </div>
+    ${form(
+      'password',
+      '<input type="text" name="usernameHint" autocomplete="username" hidden aria-hidden="true" tabindex="-1">' +
+        `<div class="profile-password-row">` +
+        password('Current password', 'currentPassword', 'autocomplete="current-password"') +
+        password('New password', 'newPassword', 'autocomplete="new-password"') +
+        password('Confirm new password', 'confirmPassword', 'autocomplete="new-password"') +
+        `</div>`,
+      'Send code',
+    )}
+  </section>
+  <section class="panel danger-zone-box">
+    <div class="profile-pane-head">
+      <h2>Close account</h2>
+      <p>Resolve active tickets, hosted events, balances and open cases before closing your account.</p>
+    </div>
+    ${btn('Check eligibility', 'closure', '', 'danger-outline')}
+  </section>`;
 export const settings = () =>
   segTabs('member-settings', ['Reminders', 'Phone', 'Password', 'Close account']) +
   `<div data-tab-panel="member-settings" data-tab-index="0">` +
@@ -262,19 +313,20 @@ bind('alerts', async (f) => {
 export async function mountAccount(id) {
   if (id === 'events' && $('#host-verification')) loadHostStatus();
   if (id === 'wallet') return loadBalances();
-  if (id === 'settings') {
+  if (id === 'settings' || id === 'profile') {
     const f = $('[data-form=alerts]');
-    if (!f) return;
-    if (prefsCache) {
-      for (const [, key] of alerts) f.elements[key].checked = !!prefsCache[key];
-    }
-    try {
-      const r = await request('notifications.preferences', {});
-      prefsCache = r;
-      if (!f.isConnected) return;
-      for (const [, key] of alerts) f.elements[key].checked = !!r[key];
-    } catch {
-      if (!prefsCache && f.isConnected) $('.feedback', f).textContent = 'Preferences unavailable.';
+    if (f) {
+      if (prefsCache) {
+        for (const [, key] of alerts) f.elements[key].checked = !!prefsCache[key];
+      }
+      try {
+        const r = await request('notifications.preferences', {});
+        prefsCache = r;
+        if (!f.isConnected) return;
+        for (const [, key] of alerts) f.elements[key].checked = !!r[key];
+      } catch {
+        if (!prefsCache && f.isConnected) $('.feedback', f).textContent = 'Preferences unavailable.';
+      }
     }
   }
   const out = $('#inbox');

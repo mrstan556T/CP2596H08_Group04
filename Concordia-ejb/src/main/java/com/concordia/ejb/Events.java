@@ -723,6 +723,9 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
                     contentJson,
                     id,
                     d.uid);
+        } else if (!d.hasContentJson()) {
+            System.getLogger("Concordia")
+                    .log(System.Logger.Level.WARNING, "Events.ContentJson column missing; CMS blocks not persisted.");
         }
         if (d.hasCoordinates()
                 && e.input.containsKey("venueLat")
@@ -748,6 +751,20 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
             }
         }
         String banner = Media.banner(d.s("bannerFile"), id);
+        if (banner == null) {
+            var rawBannerUrl = e.input.get("bannerUrl");
+            String extUrl =
+                    rawBannerUrl instanceof JsonString js ? js.getString().strip() : "";
+            if (extUrl.startsWith("https://") && extUrl.length() <= 500) {
+                banner = extUrl;
+            }
+        }
+        System.getLogger("Concordia")
+                .log(
+                        System.Logger.Level.INFO,
+                        "Event {0} banner saved: {1}",
+                        id,
+                        banner == null ? "NONE" : (banner.startsWith("https://") ? "URL" : "BLOB"));
         if (banner != null) {
             check(
                     d.update(

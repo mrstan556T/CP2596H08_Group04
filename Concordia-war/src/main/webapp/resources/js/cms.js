@@ -986,5 +986,13 @@ export function mountCms(form, onChange) {
     );
   });
 
+  form.addEventListener('cms-reload', () => {
+    blocks = normalizeBlocks(hiddenInput.value);
+    activeBlockIdx = blocks.length ? 0 : -1;
+    selectedElId = null;
+    fileError = '';
+    renderAll();
+  });
+
   renderAll();
 }
