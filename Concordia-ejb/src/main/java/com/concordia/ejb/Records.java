@@ -273,6 +273,44 @@ CASE WHEN p.Status='PENDING' THEN 'APPROVE,REJECT,MARK_UNKNOWN'
                                     + " (PricingType='FREE' OR EXISTS(SELECT 1 FROM Users WHERE"
                                     + " UserID=HostID AND HostVerificationStatus='VERIFIED'))",
                             id);
+                if (Set.of("SUSPEND", "RESTORE", "FREEZE_SALES").contains(action)) {
+                    String notice =
+                            switch (action) {
+                                case "SUSPEND" ->
+                                        "Your Concordia account has been locked by Platform"
+                                                + " Management. Reason: "
+                                                + reason;
+                                case "FREEZE_SALES" ->
+                                        "Your Concordia sales and withdrawals have been restricted."
+                                                + " Reason: "
+                                                + reason;
+                                default ->
+                                        "Your Concordia account has been restored and is now"
+                                                + " active. Note: "
+                                                + reason;
+                            };
+                    d.update(
+                            "INSERT Notifications(UserID,Channel,Message,DeliveryKey,DueAt)"
+                                    + " VALUES(?,'IN_APP',?,CONVERT(varchar(36),NEWID()),SYSUTCDATETIME())",
+                            id,
+                            notice);
+                    var target = d.one("SELECT Email email FROM Users WHERE UserID=?", id);
+                    String targetEmail = str(target, "email");
+                    if (!targetEmail.isBlank() && !targetEmail.endsWith("@invalid.invalid")) {
+                        try {
+                            Identity.deliver(
+                                    targetEmail,
+                                    action.equals("SUSPEND")
+                                            ? "Your Concordia account has been locked"
+                                            : action.equals("FREEZE_SALES")
+                                                    ? "Your Concordia account has been restricted"
+                                                    : "Your Concordia account has been restored",
+                                    notice);
+                        } catch (Exception ignored) {
+                            // Keep account status update even if SMTP is temporarily unavailable.
+                        }
+                    }
+                }
                 break;
             case "attendance":
                 if (action.equals("REQUEST_EVIDENCE")) {

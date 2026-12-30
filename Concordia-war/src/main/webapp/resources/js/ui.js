@@ -146,22 +146,73 @@ function syncToolbarState(bar) {
   );
   bar.dataset.dirty = String(dirty);
 }
+const LOCAL_FILTER_RULES = {
+  ledgerType: [
+    null,
+    /top[\s_-]?up|add funds|deposit/,
+    /ticket[\s_-]?pay|buy ticket|booking/,
+    /escrow/,
+    /release|settle/,
+    /payout|withdraw/,
+    /refund/,
+  ],
+  coinType: [
+    null,
+    /check[\s_-]?in|daily/,
+    /game|wheel|quiz|crossword|play/,
+    /achieve|milestone|bonus/,
+    /redeem|voucher|spend/,
+  ],
+  disputeType: [
+    null,
+    /paid[\s_-]?refund|refund/,
+    /attendee/,
+    /event/,
+    /service/,
+  ],
+  caseStatus: [
+    null,
+    /\bopen\b/,
+    /\bescalated\b/,
+    /\bruled\b/,
+    /\bappealed\b/,
+    /\bresolved\b|\bapproved\b/,
+    /\brejected\b/,
+  ],
+};
 function applyLocalTableFilter(bar) {
   const input = $('[data-table-filter]', bar);
+  const selectEl = $('select[data-local-filter]', bar);
   const panelEl = bar.closest('.panel');
   if (!panelEl) return;
-  const rows = $$('tbody tr', panelEl);
+  const tbody = $('tbody', panelEl);
+  if (!tbody) return;
+  tbody.querySelector('tr.local-empty-row')?.remove();
+  const rows = $$('tr', tbody);
   const q = (input?.value || '').trim().toLowerCase();
+  const kind = selectEl?.dataset.localFilter;
+  const selIdx = selectEl ? selectEl.selectedIndex : 0;
+  const rule = kind && LOCAL_FILTER_RULES[kind] ? LOCAL_FILTER_RULES[kind][selIdx] : null;
   let visible = 0;
   for (const tr of rows) {
-    const match = !q || tr.textContent.toLowerCase().includes(q);
+    const text = tr.textContent.toLowerCase();
+    const matchText = !q || text.includes(q);
+    const matchSelect = !rule || rule.test(text);
+    const match = matchText && matchSelect;
     tr.hidden = !match;
     if (match) visible++;
+  }
+  if (rows.length > 0 && visible === 0) {
+    const cols = panelEl.querySelectorAll('thead th').length || 1;
+    const emptyTr = document.createElement('tr');
+    emptyTr.className = 'local-empty-row';
+    emptyTr.innerHTML = `<td colspan="${cols}" style="text-align:center;color:var(--ink-soft);padding:24px 12px">No matching records.</td>`;
+    tbody.append(emptyTr);
   }
   const counter = $('[data-row-count]', bar);
   if (counter) {
     counter.textContent = rows.length
-      ? q
+      ? q || selIdx > 0
         ? `${visible} of ${rows.length} shown`
         : `${rows.length} ${rows.length === 1 ? 'record' : 'records'}`
       : '';
@@ -175,7 +226,9 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const bar = e.target.closest?.('.table-toolbar');
-  if (bar) syncToolbarState(bar);
+  if (!bar) return;
+  syncToolbarState(bar);
+  if (e.target.matches('select[data-local-filter]')) applyLocalTableFilter(bar);
 });
 actions.clearToolbar = (_, button) => {
   const bar = button?.closest('.table-toolbar');
@@ -236,7 +289,7 @@ export function wire() {
 }
 
 export const empty = (title, body, name = 'inbox') =>
-  `<div class="empty">${icon(name, 32)}<h3>${title}</h3><p>${body}</p></div>`;
+  `<div class="empty">${icon(name, 32)}<strong class="empty-title">${title}</strong><p>${body}</p></div>`;
 export const form = (key, content, button) =>
   `<form class="stack" method="post" data-form="${key}">${content}${submit(button)}<p class="feedback" role="status"></p></form>`;
 export function showUnavailable(f) {
@@ -350,5 +403,5 @@ export function assignIds(root = document) {
 
 // Internal pages share the same heading hierarchy and seasonal cover.
 export function pageHeader(title, description, controls = '', crumb = '') {
-  return `<header class="desk-title"><div>${crumb ? `<span class="page-crumb">${esc(crumb)}</span>` : ''}<h1>${esc(title)}</h1><p>${esc(description)}</p></div>${controls ? `<div class="row">${controls}</div>` : ''}</header>`;
+  return `<header class="desk-title"><div>${crumb ? `<span class="page-crumb">${esc(crumb)}</span>` : ''}<h1>${esc(title)}</h1>${description ? `<p>${esc(description)}</p>` : ''}</div>${controls ? `<div class="row">${controls}</div>` : ''}</header>`;
 }

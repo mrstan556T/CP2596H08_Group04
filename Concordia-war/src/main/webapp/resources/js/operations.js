@@ -18,6 +18,7 @@ import {
   toast,
   paint,
   assignIds,
+  expandableText,
 } from './ui.js';
 import { request } from './gateway.js';
 import { reports } from './charts.js';
@@ -286,14 +287,33 @@ const toolsCopy = {
   ],
 };
 export const eventTools = (id) =>
-  panel(
-    '',
-    `<label>Hosted event<select name="hostedEvent" disabled><option value="">Select event</option></select></label>
-  <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"><div class="cc-skel-card" aria-label="Loading event tools"></div></div>`,
-  ) +
+  `<section class="panel host-tool-panel">
+    <div class="host-tool-picker-bar">
+      <label class="host-event-select"><span>Hosted event</span><select name="hostedEvent" disabled><option value="">Select event</option></select></label>
+      <div id="host-event-chips" class="host-event-chips"></div>
+    </div>
+    <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"><div class="cc-skel-card" aria-label="Loading event tools"></div></div>
+  </section>` +
   (id === 'hostReports'
     ? reports(['Free and paid tickets', 'Occupancy', 'Registrations, check-ins and no-shows'], 'Event analytics')
     : '');
+actions.jumpHostTool = (spec) => {
+  const [mode, eid] = String(spec || '').split(':');
+  if (eid) selectedId = eid;
+  if (mode) actions.navigate('member/' + mode);
+};
+function syncHostKpis(rows) {
+  const el = $('#host-kpis');
+  if (!el) return;
+  const approved = rows.filter((e) => ['APPROVED', 'PUBLISHED'].includes(e.status)).length;
+  const regs = rows.reduce((s, e) => s + (Number(e.registrationCount) || 0), 0);
+  const reqs = rows.reduce((s, e) => s + (Number(e.requests) || 0), 0);
+  el.innerHTML = `
+    <div class="kpi-tile"><small>Total events</small><strong>${rows.length}</strong><span>Created &amp; assigned</span></div>
+    <div class="kpi-tile"><small>Approved &amp; live</small><strong class="num-pos">${approved}</strong><span>Active on Concordia</span></div>
+    <div class="kpi-tile"><small>Registrations</small><strong>${regs.toLocaleString('en-US')}</strong><span>Across hosted events</span></div>
+    <div class="kpi-tile"><small>Pending requests</small><strong${reqs > 0 ? ' class="num-warn"' : ''}>${reqs}</strong><span>Awaiting approval</span></div>`;
+}
 function renderHosting(target, hosting, root, rawRows) {
   const rows = rawRows.filter(
     (e) =>
@@ -303,27 +323,63 @@ function renderHosting(target, hosting, root, rawRows) {
         : e.isOwner !== false && !e.hostLocked),
   );
   events = rows;
-  if (hosting)
-    return table(
-      ['Event', 'Starts (GMT+7)', 'Review status', 'Notes', 'Actions'],
-      rows.map((e) => [
-        esc(e.title),
-        date(e.startDate),
-        `<span class="status-badge" data-tone="${hostStatusTone(e.status)}">${esc(status(e.status))}</span>`,
-        esc(e.note || '—'),
-        `<div class="cell-actions">${
-          (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
-          (e.requests ? btn('Requests (' + e.requests + ')', 'viewRequests', e.id) : '') +
-          (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : '') +
-          (canCancelEvent(e) ? btn('Cancel event', 'cancelHosted', e.id, 'danger-outline') : '')
-        }</div>`,
-      ]),
-      empty(
-        'No hosted events yet',
-        'Publish your first event to track reviews, registrations and payouts.',
-        'calendar-plus',
-      ) + '<div class="center"><a class="new-event" href="#/member/create">Create event</a></div>',
+  if (hosting) {
+    syncHostKpis(rows);
+    const bar = rows.length
+      ? `<div class="table-toolbar smart-bar host-events-bar" data-dirty="false">
+          <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Search hosted events" placeholder="Search hosted events…"></div>
+          <div class="seg-tabs host-status-pills" role="tablist" aria-label="Filter hosted events by status">
+            ${[
+              ['ALL', 'All'],
+              ['APPROVED', 'Live / Approved'],
+              ['PENDING_REVIEW', 'Pending'],
+              ['CANCELLED', 'Cancelled'],
+            ]
+              .map(([k, lbl], i) => `<button type="button" role="tab" data-do="hostStatusFilter" data-id="${k}" aria-selected="${!i}">${lbl}</button>`)
+              .join('')}
+          </div>
+          <span class="toolbar-meta" data-row-count>${rows.length} ${rows.length === 1 ? 'event' : 'events'}</span>
+        </div>`
+      : '';
+    return (
+      bar +
+      table(
+        ['Event', 'Starts (GMT+7)', 'Attendance', 'Status', 'Actions'],
+        rows.map((e) => {
+          const reg = Number(e.registrationCount) || 0;
+          const cap = Number(e.maxCapacity) || 0;
+          const pct = cap > 0 ? Math.min(100, Math.round((reg / cap) * 100)) : 0;
+          const priceTag = Number(e.ticketPrice) > 0 ? `$${Number(e.ticketPrice).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Free';
+          const thumb = e.bannerUrl
+            ? `<img class="host-row-thumb" src="${esc(e.bannerUrl)}" alt="" loading="lazy">`
+            : `<span class="host-row-thumb host-row-thumb-fallback">${icon('calendar', 16)}</span>`;
+          const titleEl = ['APPROVED', 'PUBLISHED'].includes(e.status)
+            ? `<a class="event-title-link" href="#/events/${encodeURIComponent(e.id)}">${esc(e.title)}</a>`
+            : `<strong>${esc(e.title)}</strong>`;
+          return [
+            `<div class="host-event-cell" data-host-status="${esc(e.status)}">${thumb}<div class="host-event-meta">${titleEl}<span class="host-event-sub"><span class="micro-pill">${esc(priceTag)}</span>${e.note ? `<span class="host-note-snip" title="${esc(e.note)}">${esc(e.note.length > 36 ? e.note.slice(0, 34) + '…' : e.note)}</span>` : ''}</span></div></div>`,
+            `<span class="cell-nowrap">${date(e.startDate)}</span>`,
+            `<div class="occ-cell"><div class="occ-head"><strong>${reg}</strong><span>/ ${cap || '—'} (${pct}%)</span></div><div class="occ-bar"><i style="width:${pct}%"></i></div></div>`,
+            `<span class="status-badge" data-tone="${hostStatusTone(e.status)}">${esc(status(e.status))}</span>`,
+            `<div class="cell-actions">${
+              btn('Guests', 'jumpHostTool', 'attendees:' + e.id, 'outline tool-mini-btn') +
+              (['APPROVED', 'PUBLISHED'].includes(e.status) ? btn('Check-in', 'jumpHostTool', 'checkin:' + e.id, 'outline tool-mini-btn') : '') +
+              btn('Stats', 'jumpHostTool', 'hostReports:' + e.id, 'outline tool-mini-btn') +
+              (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
+              (e.requests ? btn('Requests (' + e.requests + ')', 'viewRequests', e.id, 'outline tool-mini-btn host-req-btn') : '') +
+              (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : '') +
+              (canCancelEvent(e) ? btn('Cancel', 'cancelHosted', e.id, 'danger-outline tool-mini-btn') : '')
+            }</div>`,
+          ];
+        }),
+        empty(
+          'No hosted events yet',
+          'Publish your first event to track reviews, registrations and payouts.',
+          'calendar-plus',
+        ) + '<div class="center"><a class="new-event" href="#/member/create">Create event</a></div>',
+      )
     );
+  }
   const picker = $('[name=hostedEvent]');
   if (picker) {
     picker.innerHTML =
@@ -394,17 +450,19 @@ changes.hostedEvent = (picker) => {
   const root = $('#guest-tools');
   selectedId = picker.value;
   const event = events.find((e) => String(e.id) === selectedId);
+  const chips = $('#host-event-chips');
+  if (chips) {
+    chips.innerHTML = event
+      ? `<span class="status-badge" data-tone="${hostStatusTone(event.status)}">${esc(status(event.status))}</span>
+         <span class="micro-pill">${Number(event.registrationCount) || 0} / ${Number(event.maxCapacity) || '—'} booked</span>
+         ${root.dataset.mode === 'hostReports' && event.startDate ? `<span class="micro-pill">${icon('calendar', 12)} ${date(event.startDate)}</span>` : ''}
+         ${['APPROVED', 'PUBLISHED'].includes(event.status) ? `<a class="viz-jump-btn" href="#/events/${encodeURIComponent(event.id)}">Public page ${icon('arrow-up-right', 13)}</a>` : ''}`
+      : '';
+    paint();
+  }
   if (!event) return put(root, '<p>Select an event to continue.</p>');
   if (root.dataset.mode === 'hostReports') {
-    put(
-      root,
-      `<div class="host-report-bar">
-        <div class="host-report-meta"><span class="status-badge" data-tone="${hostStatusTone(event.status)}">${esc(status(event.status))}</span><span>${date(event.startDate)}</span></div>
-        <div class="quick-links">
-          <a href="#/member/wallet">${icon('wallet', 14)} Wallet</a>
-        </div>
-      </div>`,
-    );
+    put(root, '');
     const reportPicker = $('[name=reportName]');
     if (reportPicker) reportPicker.dispatchEvent(new Event('change', { bubbles: true }));
     return;
@@ -414,30 +472,56 @@ changes.hostedEvent = (picker) => {
       guests = event.isHelper
         ? rows.map(({ displayName, ticketLabel, status }) => ({ displayName, ticketLabel, status }))
         : rows;
-
-      return `<div class="attendees-toolbar"><input type="search" name="guestQuery" aria-label="Find a guest" placeholder="Search guest or ticket…">${event.isHelper ? '' : `<div class="row">${btn('Helpers', 'helperAccess')}${event.attendanceClosed ? '' : (Date.now() >= Date.parse(event.endDate) && Date.now() < Date.parse(event.endDate) + 1800000 ? btn('Close attendance', 'closeAttendance') : '') + btn('Undo', 'undoEntry')}${btn('Export', 'rosterDownload')}</div>`}</div><div id="guest-list">${guestList('')}</div>`;
+      const admittedCount = guests.filter((g) => g.status === 'ADMITTED').length;
+      const validCount = guests.filter((g) => ['VALID', 'CONFIRMED'].includes(g.status)).length;
+      return `<div class="attendees-toolbar"><div class="smart-search">${icon('search', 15)}<input type="search" name="guestQuery" aria-label="Find a guest" placeholder="Search guest or ticket…"></div><div class="seg-tabs guest-status-pills" role="tablist" aria-label="Filter guests"><button type="button" role="tab" data-do="guestStatusFilter" data-id="ALL" aria-selected="true">All <span class="tab-count">${guests.length}</span></button><button type="button" role="tab" data-do="guestStatusFilter" data-id="VALID" aria-selected="false">Not checked in <span class="tab-count">${validCount}</span></button><button type="button" role="tab" data-do="guestStatusFilter" data-id="ADMITTED" aria-selected="false">Checked in <span class="tab-count">${admittedCount}</span></button></div>${event.isHelper ? '' : `<div class="row">${btn('Helpers', 'helperAccess', '', 'outline')}${event.attendanceClosed ? '' : (Date.now() >= Date.parse(event.endDate) && Date.now() < Date.parse(event.endDate) + 1800000 ? btn('Close attendance', 'closeAttendance', '', 'primary') : '') + btn('Undo', 'undoEntry', '', 'outline')}${btn('Export', 'rosterDownload', '', 'outline')}</div>`}</div><div id="guest-list">${guestList('')}</div>`;
     });
-  } else if (!admissionAllowed(event)) {
-    put(root, empty('Check-in closed', 'Your event must be approved and open for check-in.', 'clock'));
   } else {
-    put(
-      root,
-      form(
-        'checkIn',
-        field(
-          'Scan or enter a ticket code',
-          'qrCode',
-          '',
-          'text',
-          'required autocomplete="off" maxlength="512"',
-        ) +
-          ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia
-            ? btn(icon('camera') + ' Open camera', 'scanTicket')
-            : ''),
-        'Check in guest',
-      ),
-    );
-    $('[name=qrCode]').focus();
+    const allowed = admissionAllowed(event);
+    const windowText =
+      event.checkinStart && event.checkinEnd
+        ? `${date(event.checkinStart)} – ${date(event.checkinEnd)} (GMT+7)`
+        : 'Opens 1 hour before event start';
+    const leftHtml = allowed
+      ? `<div class="checkin-gate-pane">
+          <h2>Live ticket scanner</h2>
+          <p>Scan a guest’s QR code with your camera or enter their ticket code manually.</p>
+          ${form(
+            'checkIn',
+            field(
+              'Ticket code',
+              'qrCode',
+              '',
+              'text',
+              'required autocomplete="off" maxlength="512" placeholder="Paste or scan ticket code…"',
+            ) +
+              ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia
+                ? btn(icon('camera', 15) + ' Open camera', 'scanTicket', '', 'outline')
+                : ''),
+            'Check in guest',
+          )}
+        </div>`
+      : `<div class="checkin-gate-pane checkin-closed-pane">
+          <span class="checkin-state-icon">${icon('clock', 22)}</span>
+          <h2>Doors not open yet</h2>
+          <p>Admission opens automatically during your configured check-in window.</p>
+          <div class="checkin-window-pill">${icon('calendar', 14)}<span>${esc(windowText)}</span></div>
+          <div class="row" style="margin-top:12px;gap:8px">${btn(icon('users', 14) + ' View attendees', 'jumpHostTool', 'attendees:' + event.id, 'outline')}</div>
+        </div>`;
+    const rightHtml = `<aside class="checkin-telemetry-pane">
+      <h2>Gate status</h2>
+      <dl class="checkin-facts">
+        <div><dt>Door status</dt><dd><span class="status-badge" data-tone="${allowed ? 'ok' : 'warn'}">${allowed ? 'Open for admission' : 'Closed'}</span></dd></div>
+        <div><dt>Registered guests</dt><dd><strong>${Number(event.registrationCount) || 0}</strong> / ${Number(event.maxCapacity) || '—'}</dd></div>
+        <div><dt>Window</dt><dd>${esc(windowText)}</dd></div>
+      </dl>
+      <ul class="checkin-rules">
+        <li>${icon('shield-check', 14)}<span>Duplicate scans and self check-ins are blocked automatically.</span></li>
+        <li>${icon('users', 14)}<span>Assigned event helpers can also scan tickets from their account.</span></li>
+      </ul>
+    </aside>`;
+    put(root, `<div class="checkin-console-grid">${leftHtml}${rightHtml}</div>`);
+    if (allowed) $('[name=qrCode]')?.focus();
   }
 };
 forms.checkIn = async (form) => {
@@ -549,17 +633,26 @@ function guestTone(s) {
   if (['CANCELLED', 'REFUNDED', 'REJECTED', 'VOIDED'].includes(s)) return 'danger';
   return 'neutral';
 }
+function guestStatusLabel(s) {
+  return String(s || '')
+    .replaceAll('_', ' ')
+    .toLowerCase()
+    .replace(/^\w/, (c) => c.toUpperCase());
+}
+let guestStatusMode = 'ALL';
 function guestList(query) {
   const needle = query.trim().toLowerCase();
   return table(
     ['Guest', 'Ticket', 'Status', ''],
     guests.flatMap((r, i) => {
+      if (guestStatusMode === 'VALID' && !['VALID', 'CONFIRMED'].includes(r.status)) return [];
+      if (guestStatusMode === 'ADMITTED' && !['ADMITTED', 'CHECKED_IN'].includes(r.status)) return [];
       if (![r.displayName, r.ticketLabel, r.status].join(' ').toLowerCase().includes(needle)) return [];
       return [
         [
-          esc(r.displayName),
-          esc(r.ticketLabel),
-          `<span class="status-badge" data-tone="${guestTone(r.status)}">${esc(r.status).replaceAll('_', ' ')}</span>`,
+          `<div class="guest-name-cell"><span class="guest-avatar">${esc((r.displayName || '?').slice(0, 1).toUpperCase())}</span><strong>${esc(r.displayName)}</strong></div>`,
+          `<code class="voucher-code">#${esc(r.ticketLabel)}</code>`,
+          `<span class="status-badge" data-tone="${guestTone(r.status)}">${esc(guestStatusLabel(r.status))}</span>`,
           !events.find((e) => String(e.id) === selectedId)?.isHelper &&
           r.status === 'PENDING_APPROVAL' &&
           r.id &&
@@ -569,9 +662,37 @@ function guestList(query) {
         ],
       ];
     }),
-    needle ? '<p>No matching guests.</p>' : '<p>No guests yet.</p>',
+    needle || guestStatusMode !== 'ALL' ? '<p>No matching guests.</p>' : '<p>No guests yet.</p>',
   );
 }
+actions.guestStatusFilter = (mode, b) => {
+  guestStatusMode = mode || 'ALL';
+  for (const el of b?.closest('.guest-status-pills')?.querySelectorAll('button') || []) {
+    el.setAttribute('aria-selected', String(el.dataset.id === guestStatusMode));
+  }
+  const listEl = $('#guest-list');
+  if (listEl) put(listEl, guestList($('[name=guestQuery]')?.value || ''));
+};
+actions.hostStatusFilter = (mode, b) => {
+  const wrap = b?.closest('#hosted-list');
+  if (!wrap) return;
+  for (const el of b.closest('.host-status-pills')?.querySelectorAll('button') || []) {
+    el.setAttribute('aria-selected', String(el.dataset.id === mode));
+  }
+  let shown = 0;
+  for (const tr of wrap.querySelectorAll('tbody tr')) {
+    const st = tr.querySelector('[data-host-status]')?.dataset.hostStatus || '';
+    const match =
+      mode === 'ALL' ||
+      (mode === 'APPROVED' && ['APPROVED', 'PUBLISHED'].includes(st)) ||
+      (mode === 'PENDING_REVIEW' && ['PENDING_REVIEW', 'CHANGES_REQUESTED'].includes(st)) ||
+      (mode === 'CANCELLED' && ['CANCELLED', 'REJECTED', 'REMOVED', 'POSTPONED'].includes(st));
+    tr.hidden = !match;
+    if (match) shown++;
+  }
+  const meta = wrap.querySelector('[data-row-count]');
+  if (meta) meta.textContent = `${shown} ${shown === 1 ? 'event' : 'events'}`;
+};
 document.addEventListener('input', (e) => {
   if (e.target.name === 'guestQuery') put($('#guest-list'), guestList(e.target.value));
 });

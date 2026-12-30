@@ -140,9 +140,17 @@ export async function startCheckout(id) {
       receipt = { eventId: id, title: event.title, id: r.id, status: r.status };
       document.dispatchEvent(new CustomEvent('ticketperiod', { detail: quote.startDate }));
       actions.navigate('receipt/' + encodeURIComponent(id));
-    } catch {
+    } catch (error) {
+      busy = false;
+      root.querySelectorAll('button').forEach((b) => (b.disabled = false));
       if (confirmBtn) delete confirmBtn.dataset.busy;
-      feedback('Registration not confirmed. Check My tickets before retrying.');
+      const msg = error?.reason || error?.message || 'Registration not confirmed. Check My tickets before retrying.';
+      const out = $('.feedback', root);
+      if (out) {
+        out.innerHTML = /wallet|balance/i.test(msg)
+          ? `${esc(msg)} <a href="#/member/wallet" style="margin-left:6px;font-weight:600">Top up wallet →</a>`
+          : esc(msg);
+      }
     }
   };
   function accepted() {

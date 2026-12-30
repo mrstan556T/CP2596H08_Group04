@@ -34,8 +34,8 @@ document.addEventListener('sessionchange', () => {
 });
 
 const CASE_TONES = {
-  OPEN: 'warn', PENDING: 'warn', ESCALATED: 'warn', APPEALED: 'info',
-  RULED: 'info', RESOLVED: 'ok', APPROVED: 'ok', CLOSED: 'neutral', REJECTED: 'danger',
+  OPEN: 'warn', PENDING: 'warn', ESCALATED: 'warn', APPEALED: 'neutral',
+  RULED: 'neutral', RESOLVED: 'ok', APPROVED: 'ok', CLOSED: 'neutral', REJECTED: 'danger',
 };
 const humanLabel = (s) =>
   String(s ?? '—')
@@ -45,25 +45,49 @@ const humanLabel = (s) =>
 
 function renderRequestsTable(rows) {
   return table(
-    ['Event', 'Request', 'Status', 'Outcome', 'Next step'],
-    rows.map((r) => {
+    ['Event', 'Request', 'Status', 'Outcome', 'Actions'],
+    rows.map((r, i) => {
       const st = String(r.status || '').toUpperCase();
       return [
         esc(r.title),
         esc(humanLabel(r.type)),
         `<span class="status-badge" data-tone="${CASE_TONES[st] || 'neutral'}">${esc(humanLabel(r.status))}</span>`,
         expandableText(r.outcome, 'Case outcome', 52),
-        canAppeal(r) ? `<div class="cell-actions">${btn('Appeal', 'appeal', r.id)}</div>` : esc(r.nextOwner || '—'),
+        `<div class="cell-actions">${btn('Details', 'inspectCase', i, 'outline tool-mini-btn')}${canAppeal(r) ? btn('Appeal', 'appeal', r.id, 'primary tool-mini-btn') : ''}</div>`,
       ];
     }),
-    empty('No support requests yet', 'Submit a request below if you need help with an event or ticket.', 'life-buoy'),
+    empty('No support requests yet', 'Submit a request if you need help with an event or ticket.', 'life-buoy'),
   );
 }
+actions.inspectCase = (idx) => {
+  const r = Array.isArray(requestsCache) ? requestsCache[Number(idx)] : null;
+  if (!r) return;
+  const st = String(r.status || '').toUpperCase();
+  modal(
+    'Case details',
+    `<div class="case-detail-sheet">
+      <div class="case-detail-head">
+        <h3>${esc(r.title)}</h3>
+        <span class="status-badge" data-tone="${CASE_TONES[st] || 'neutral'}">${esc(humanLabel(r.status))}</span>
+      </div>
+      <dl class="checkin-facts">
+        <div><dt>Request type</dt><dd>${esc(humanLabel(r.type))}</dd></div>
+        <div><dt>Next owner</dt><dd>${esc(r.nextOwner || 'Completed / None')}</dd></div>
+      </dl>
+      <div class="case-outcome-box">
+        <small>Outcome &amp; notes</small>
+        <p>${esc(r.outcome || 'Pending moderator review. Updates will appear in your Notifications.')}</p>
+      </div>
+      ${canAppeal(r) ? `<div class="row" style="margin-top:12px">${btn('Submit appeal', 'appeal', r.id, 'primary')}</div>` : ''}
+    </div>`,
+  );
+};
 
 export const disputes = () =>
   `<section class="panel"><div class="table-toolbar smart-bar" data-dirty="false">
-      <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Search requests" placeholder="Search requests…"></div>
-      ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+      <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Search requests" placeholder="Search requests"></div>
+      <select name="caseStatus" data-local-filter="caseStatus" aria-label="Case status">${['All statuses', 'Open', 'Escalated', 'Ruled', 'Appealed', 'Resolved', 'Rejected'].map((t, i) => `<option value="${i}">${esc(t)}</option>`).join('')}</select>
+      ${btn('Clear', 'clearToolbar', '', 'plain toolbar-reset')}
       <span class="toolbar-meta" data-row-count></span>
     </div>
     <div id="requests" role="status">${requestsCache ? renderRequestsTable(requestsCache) : '<div class="cc-skel-table" aria-label="Loading requests"></div>'}</div></section>`;
@@ -81,22 +105,63 @@ actions.openDisputeModal = () => {
   );
   changes.supportType($('[name=supportType]', d));
 };
-export const ledger = (coin = false) =>
-  panel(
+export const ledger = (coin = false) => {
+  const opts = coin
+    ? ['All', 'Check in', 'Games', 'Achievements', 'Redeem']
+    : ['All', 'Add funds', 'Buy ticket', 'Escrow', 'Settlement', 'Withdraw', 'Ticket refund'];
+  return panel(
     coin ? 'Coin history' : 'Transaction history',
     `<div class="table-toolbar smart-bar" data-dirty="false">
-      <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Filter transactions" placeholder="Search activity, account, date…"></div>
-      <select name="ledgerType" aria-label="Transaction type">${(coin
-        ? ['All', 'Check in', 'Games', 'Achievements', 'Redeem']
-        : ['All', 'Add funds', 'Buy ticket', 'Escrow', 'Settlement', 'Withdraw', 'Ticket refund']
-      )
+      <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Filter transactions" placeholder="Search transactions"></div>
+      <select name="ledgerType" data-local-filter="${coin ? 'coinType' : 'ledgerType'}" aria-label="Transaction type">${opts
         .map((t, i) => `<option value="${i}">${esc(t)}</option>`)
         .join('')}</select>
-      ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
+      ${btn('Export CSV', 'exportLedgerCsv', coin ? 'coins' : 'ledger', 'outline tool-mini-btn')}
+      ${btn('Clear', 'clearToolbar', '', 'plain toolbar-reset')}
       <span class="toolbar-meta" data-row-count></span>
     </div>` +
       records(coin ? 'coins' : 'ledger', table(['Time', 'Transaction', 'Change', 'New balance'], [])),
   );
+};
+actions.syncSelectPill = (idx, btnEl) => {
+  const bar = btnEl?.closest('.table-toolbar');
+  const selName = btnEl?.dataset.target;
+  const sel = bar?.querySelector(`select[name="${selName}"]`);
+  if (!sel) return;
+  sel.value = String(idx);
+  sel.dispatchEvent(new Event('change', { bubbles: true }));
+  for (const b of bar.querySelectorAll('.quick-filter-pills button')) {
+    b.setAttribute('aria-selected', String(b.dataset.id === String(idx)));
+  }
+};
+document.addEventListener('change', (e) => {
+  if (!['ledgerType', 'caseStatus'].includes(e.target?.name)) return;
+  const bar = e.target.closest('.table-toolbar');
+  if (!bar) return;
+  for (const b of bar.querySelectorAll('.quick-filter-pills button')) {
+    b.setAttribute('aria-selected', String(b.dataset.id === String(e.target.value)));
+  }
+});
+actions.exportLedgerCsv = (kind) => {
+  const wrap = document.querySelector(`[data-records="${kind}"]`);
+  const tbl = wrap?.querySelector('table');
+  if (!tbl) return toast('No records to export.');
+  const rows = [...tbl.querySelectorAll('tr')].filter((tr) => !tr.hidden && !tr.classList.contains('local-empty-row'));
+  if (rows.length <= 1) return toast('No matching rows to export.');
+  const csv = rows
+    .map((tr) =>
+      [...tr.children]
+        .map((td) => '"' + (td.textContent || '').trim().replaceAll('"', '""') + '"')
+        .join(','),
+    )
+    .join('\r\n');
+  const a = document.createElement('a');
+  a.download = `concordia-${kind}.csv`;
+  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('CSV exported.');
+};
 
 const requestTypes = ['EVENT_REPORT', 'REFUND', 'ATTENDEE_REPORT'];
 let lookup;

@@ -4411,9 +4411,306 @@ body[data-page='home'] #bar a#me.account-avatar {
 }
 
 /* === 7J. MODERATOR & STAFF WORKSPACE OVERHAUL (cc62) === */
-/* 1. Hide floating member chatbot on staff consoles so it never overlaps table buttons */
-body.staff #orb {
-  display: none !important;
+/* 1. Keep floating AI chatbot available for signed-in staff, with breathing room at bottom of workspace */
+body.staff .workspace .content {
+  padding-bottom: 84px;
+}
+.closure-reasons {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.seg-tabs.section-switcher a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 13px;
+  border-radius: 9px;
+  color: #475569;
+  font-size: 13.5px;
+  font-weight: 550;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.seg-tabs.section-switcher a:hover {
+  color: var(--saas-ink);
+}
+.seg-tabs.section-switcher a[aria-current='page'] {
+  background: var(--saas-surface);
+  color: var(--saas-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.09);
+}
+.is-invalid,
+input.is-invalid,
+select.is-invalid,
+textarea.is-invalid {
+  border-color: #dc2626 !important;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.14) !important;
+  background-color: #fef2f2 !important;
+}
+.field-error-msg {
+  display: block;
+  margin-top: 5px;
+  color: #dc2626 !important;
+  font-size: 12.5px !important;
+  font-weight: 550 !important;
+  line-height: 1.4;
+}
+
+/* === 8. MEMBER ENTERPRISE UNIFICATION & POLISH (cc77) === */
+/* 1. Consistent page header height & zero vertical jump across all Member pages */
+.member-page {
+  padding-bottom: 88px;
+}
+.member-page .member-body {
+  min-width: 0;
+}
+.member-page .desk-title {
+  min-height: 46px !important;
+  align-items: center !important;
+  gap: 14px;
+}
+.member-page .desk-title > div:first-child {
+  flex: 1 1 auto !important;
+}
+.member-page .desk-title .row {
+  max-width: 100%;
+  min-width: 0;
+}
+.member-page .desk-title h1 {
+  margin: 0 !important;
+  line-height: 1.2 !important;
+}
+
+/* 2. Unified Brand Primary CTA across Profile, Rewards, Wallet, Cases & Modals */
+.member-page:not(.page-create) button.primary,
+.member-page:not(.page-create) form button[type='submit'],
+.arc-check button.primary {
+  background: #234ec6 !important;
+  color: #ffffff !important;
+  border: 1px solid #234ec6 !important;
+  border-radius: 10px !important;
+  min-height: 40px;
+  padding: 0 18px !important;
+  font-size: 14px !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 2px rgba(35, 78, 198, 0.18) !important;
+  transition: background 0.16s ease, box-shadow 0.16s ease, transform 0.12s ease !important;
+}
+.member-page:not(.page-create) button.primary:hover:not(:disabled),
+.member-page:not(.page-create) form button[type='submit']:hover:not(:disabled),
+.arc-check button.primary:hover:not(:disabled) {
+  background: #1d41a8 !important;
+  border-color: #1d41a8 !important;
+  box-shadow: 0 3px 10px rgba(35, 78, 198, 0.24) !important;
+}
+.arc-check button.primary:disabled {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+}
+
+/* 3. Clean Linear/Stripe segmented control for section switchers (no double box borders) */
+.seg-tabs.section-switcher {
+  background: #eef2f7 !important;
+  border: 1px solid #e2e8f0 !important;
+  padding: 4px !important;
+  border-radius: 12px !important;
+  gap: 2px !important;
+}
+.seg-tabs.section-switcher a {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  color: #475569 !important;
+  border-radius: 9px !important;
+  min-height: 34px !important;
+  padding: 5px 14px !important;
+  font-size: 13.5px !important;
+  font-weight: 550 !important;
+}
+.seg-tabs.section-switcher a:hover {
+  color: #0f172a !important;
+  background: rgba(255, 255, 255, 0.55) !important;
+}
+.seg-tabs.section-switcher a[aria-current='page'] {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  font-weight: 600 !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1) !important;
+}
+
+/* 4. Profile sidebar compact single-line email with View button */
+.profile-email-row {
+  display: flex !important;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.profile-email-val {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1;
+}
+
+/* 5. Saved events integrated note bar */
+.saved-card-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.saved-note-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1px solid #e5eaf2;
+}
+.saved-note-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.saved-note-preview {
+  font-size: 13px;
+  color: #475569;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saved-note-empty {
+  font-size: 13px;
+  color: #94a3b8;
+}
+.saved-note-btn {
+  flex-shrink: 0;
+  min-height: 32px !important;
+  padding: 4px 10px !important;
+  font-size: 12.5px !important;
+}
+
+/* 6. Notifications timestamp + My tickets scope tabs + Hosted event link + Played game badge */
+.inbox-head-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.inbox-time {
+  font-size: 12px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ticket-scope-tabs button[role='tab'] {
+  min-height: 30px !important;
+  padding: 4px 12px !important;
+  font-size: 12.5px !important;
+}
+.event-title-link {
+  color: #0f172a;
+  font-weight: 600;
+  text-decoration: none;
+}
+.event-title-link:hover {
+  color: #234ec6;
+  text-decoration: underline;
+}
+.voucher-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  background: #f1f5f9;
+  padding: 2px 7px;
+  border-radius: 6px;
+  color: #0f172a;
+}
+.arc-shelf button[data-played='true'] {
+  opacity: 0.78;
+}
+.arc-library details {
+  padding-right: 68px;
+}
+
+/* 7. Zero horizontal overflow on Mobile 390px across ALL Member pages */
+.host-desk,
+.host-top-grid,
+.member-page,
+.member-page .panel {
+  min-width: 0;
+  max-width: 100%;
+}
+.member-page .panel {
+  overflow-x: clip;
+}
+.member-page .table-wrap,
+.member-page .table,
+.member-page #hosted-list,
+.member-page #guest-list,
+.member-page #requests,
+.member-page #voucher-list,
+.member-page [data-records] {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+@media (max-width: 640px) {
+  body.community #bar nav.main-nav {
+    gap: 2px !important;
+    padding: 4px 6px 6px !important;
+    justify-content: space-between;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  body.community #bar nav.main-nav::-webkit-scrollbar {
+    display: none;
+  }
+  body.community #bar nav.main-nav a,
+  body.community #bar nav.main-nav button.create-entry {
+    padding: 5px 6px !important;
+    font-size: 11.5px !important;
+    white-space: nowrap;
+  }
+  .member-page .desk-title {
+    flex-direction: column;
+    align-items: flex-start !important;
+    min-height: 0 !important;
+    gap: 10px !important;
+  }
+  .member-page .desk-title > div:first-child {
+    flex: 0 0 auto !important;
+    width: 100%;
+  }
+  .member-page .desk-title .row {
+    width: 100%;
+  }
+  .seg-tabs.section-switcher {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    flex-wrap: nowrap !important;
+    scrollbar-width: none;
+  }
+  .seg-tabs.section-switcher::-webkit-scrollbar {
+    display: none;
+  }
 }
 /* 2. Kill broken 2-column left blank void on Event categories & Platform policies */
 #category-admin,

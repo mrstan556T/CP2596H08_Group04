@@ -281,6 +281,21 @@ VALUES(?,?,?,?,?,?,?,0,?,?,?,?,GETUTCDATE())
                 streak++;
                 expected = expected.minusDays(1);
             }
+            var playedToday = Json.createArrayBuilder();
+            for (String gKind : GAMES) {
+                if (keys.contains(gKind + ":" + day)) playedToday.add(gKind);
+            }
+            int dailyBonus = 0;
+            for (var tier : progress(d).getValuesAs(JsonObject.class)) {
+                if (tier.getBoolean("earned"))
+                    dailyBonus =
+                            Math.max(
+                                    dailyBonus,
+                                    number(
+                                            policy,
+                                            "tier" + tier.getString("tier") + "BonusCoins",
+                                            tier.getInt("bonus")));
+            }
             return json(
                     "balance",
                     member.getInt("balance"),
@@ -292,6 +307,10 @@ VALUES(?,?,?,?,?,?,?,0,?,?,?,?,GETUTCDATE())
                     daily,
                     "maxMiniGameRewardPerPlay",
                     cap,
+                    "dailyBonus",
+                    dailyBonus,
+                    "playedToday",
+                    playedToday.build(),
                     "games",
                     d.rows(
                             "SELECT DISTINCT GameType kind FROM MiniGameConfigs WHERE IsActive=1"

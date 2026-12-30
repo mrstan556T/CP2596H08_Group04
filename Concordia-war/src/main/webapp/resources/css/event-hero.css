@@ -2597,9 +2597,12 @@ body.community #bar #me > div.account-menu .account-menu-sep,
 }
 
 /* Right Column: Multi-section visible grid */
+.page-profile .profile-grid,
+.page-settings .profile-grid,
 .profile-grid {
-  display: flex;
-  flex-direction: column;
+  display: flex !important;
+  flex-direction: column !important;
+  grid-template-columns: none !important;
   gap: 16px;
   min-width: 0;
 }
@@ -2693,6 +2696,10 @@ body.community #bar #me > div.account-menu .account-menu-sep,
   display: block;
 }
 
+.page-profile .profile-avatar-row .portrait > span:first-child:has(img:not([hidden])) svg {
+  display: none !important;
+}
+
 .page-profile .profile-avatar-row .photo-btn {
   display: inline-flex;
   align-items: center;
@@ -2759,10 +2766,10 @@ body.community .page-settings .profile-section button.primary {
   background: #111111 !important;
   border: 1px solid #111111 !important;
   color: #ffffff !important;
-  height: 38px;
-  min-height: 38px;
-  padding: 0 18px;
-  border-radius: 10px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 9px;
   font-size: 13px;
   font-weight: 600;
   box-shadow: none !important;
@@ -2770,10 +2777,10 @@ body.community .page-settings .profile-section button.primary {
   margin-top: auto;
 }
 
-body.community .page-profile .profile-section button[type='submit']:hover,
-body.community .page-profile .profile-section button.primary:hover,
-body.community .page-settings .profile-section button[type='submit']:hover,
-body.community .page-settings .profile-section button.primary:hover {
+body.community .page-profile .profile-section button[type='submit']:hover:not(:disabled),
+body.community .page-profile .profile-section button.primary:hover:not(:disabled),
+body.community .page-settings .profile-section button[type='submit']:hover:not(:disabled),
+body.community .page-settings .profile-section button.primary:hover:not(:disabled) {
   background: #27272a !important;
   border-color: #27272a !important;
 }

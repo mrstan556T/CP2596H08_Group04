@@ -111,7 +111,9 @@ VALUES(?,?,?,?,?,?,?,?,?)
                                 && (d.s("requestKey").isEmpty()
                                         || d.s("requestKey").equals(p.getString("key"))));
                 var amount = BigDecimal.valueOf(p.getInt("amount"), 2);
-                check(earn.compareTo(amount) >= 0);
+                var avail = money(w, "available");
+                check(avail.compareTo(amount) >= 0);
+                var earnDeduct = amount.min(earn);
                 d.update(
                         "INSERT PayoutRequests(HostID,Amount,Status,RequestKey,DemoDestination)"
                                 + " VALUES(?,?,'PENDING',?,?)",
@@ -126,11 +128,11 @@ VALUES(?,?,?,?,?,?,?,?,?)
                                             + " WHERE UserID=? AND WalletAvailable>=? AND"
                                             + " Withdrawable>=?",
                                         amount,
-                                        amount,
+                                        earnDeduct,
                                         amount,
                                         d.uid,
                                         amount,
-                                        amount)
+                                        earnDeduct)
                                 == 1);
                 var tx = operation(d, p.getString("key"), "PAYOUT_LOCK", amount, null);
                 ledger(
@@ -141,8 +143,8 @@ VALUES(?,?,?,?,?,?,?,?,?)
                         "AVAILABLE",
                         "PAYOUT_LOCK",
                         amount.negate(),
-                        money(w, "available").subtract(amount),
-                        amount.negate());
+                        avail.subtract(amount),
+                        earnDeduct.negate());
                 ledger(
                         d,
                         tx,
@@ -175,10 +177,11 @@ VALUES(?,?,?,?,?,?,?,?,?)
             var amount = BigDecimal.valueOf(units, 2);
             String k = key(d.s("requestKey"));
             if (!deposit) {
+                var avail = money(w, "available");
                 check(
                         op.equals("wallet.withdrawChallenge")
                                 && !w.getBoolean("blocked")
-                                && earn.compareTo(amount) >= 0);
+                                && avail.compareTo(amount) >= 0);
                 String dest = d.required("destination", 64);
                 check(dest.matches("[A-Za-z0-9 _-]{1,64}"));
                 return Identity.send(
@@ -227,10 +230,19 @@ VALUES(?,?,?,?,?,?,?,?,?)
         }
         if (op.equals("tickets.list")) {
             String period = d.s("period");
-            check(period.matches("[0-9]{4}-[0-9]{2}(-[0-9]{2})?"));
-            return d.rows(
+            boolean all = "ALL".equals(period);
+            boolean upcoming = "UPCOMING".equals(period);
+            check(all || upcoming || period.matches("[0-9]{4}-[0-9]{2}(-[0-9]{2})?"));
+            String filter =
+                    all
+                            ? "1=1"
+                            : upcoming
+                                    ? "(e.EndDate>=GETUTCDATE() OR t.AdmissionStatus IN ('VALID','PENDING_PAYMENT','OFFERED','INVITED'))"
+                                    : "CONVERT(varchar(10),DATEADD(hour,7,e.StartDate),23) LIKE ?";
+            String order = all ? "ORDER BY e.StartDate DESC" : "ORDER BY e.StartDate ASC";
+            String sql =
                     """
-SELECT t.TicketID id,t.EventID eventId,e.Title title,e.StartDate startDate,e.EndDate endDate,
+SELECT TOP 100 t.TicketID id,t.EventID eventId,e.Title title,e.StartDate startDate,e.EndDate endDate,
 CASE WHEN b.BuyerID=? THEN (SELECT COALESCE(SUM(m.Amount),0)*100 FROM MoneyOperations m WHERE m.TicketID=t.TicketID AND m.Status='PENDING' AND m.OperationType='REFUND') END pendingCents,
 CASE WHEN b.BuyerID=? THEN (t.ActualPaid-t.RefundAmount)*100 END remainingPaidCents,
 t.ChangeRefundUntil newStart,CONVERT(bit,IIF(t.ChangeRefundUntil IS NULL,0,1)) scheduleCommitted,
@@ -243,9 +255,15 @@ CONVERT(bit,IIF(t.ChangeRefundUntil IS NULL,0,1)) buyerNoticeSaved,
  CONVERT(bit,IIF(t.AdmissionStatus='ADMITTED' AND e.Lifecycle='COMPLETED'
    AND NOT EXISTS(SELECT 1 FROM EventReviews r WHERE r.TicketID=t.TicketID),1,0)) canReview
 FROM Tickets t JOIN Events e ON t.EventID=e.EventID JOIN Bookings b ON b.BookingID=t.BookingID
-WHERE (t.AttendeeID=? OR b.BuyerID=?) AND CONVERT(varchar(10),DATEADD(hour,7,e.StartDate),23) LIKE ?
-ORDER BY e.StartDate
-""",
+WHERE (t.AttendeeID=? OR b.BuyerID=?) AND %s
+%s
+"""
+                            .formatted(filter, order);
+            if (all || upcoming) {
+                return d.rows(sql, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid);
+            }
+            return d.rows(
+                    sql,
                     d.uid,
                     d.uid,
                     d.uid,

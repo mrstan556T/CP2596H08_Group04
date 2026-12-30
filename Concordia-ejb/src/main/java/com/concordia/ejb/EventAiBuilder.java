@@ -217,8 +217,16 @@ final class EventAiBuilder {
         ev.add("title", clampStr(optString(rawEvent, "title", "New Event"), 150));
         ev.add("categoryId", optString(rawEvent, "categoryId", ""));
         ev.add("themeColor", sanitizeHex(optString(rawEvent, "themeColor", "#111111"), "#111111"));
-        ev.add("startDate", sanitizeDateTime(optString(rawEvent, "startDate", ""), 2));
-        ev.add("endDate", sanitizeDateTime(optString(rawEvent, "endDate", ""), 5));
+        String[] dates =
+                sanitizeEventWindow(
+                        optString(rawEvent, "startDate", ""),
+                        optString(rawEvent, "endDate", ""));
+        ev.add("startDate", dates[0]);
+        ev.add("endDate", dates[1]);
+        ev.add("saleStart", dates[2]);
+        ev.add("saleEnd", dates[3]);
+        ev.add("checkinStart", dates[4]);
+        ev.add("checkinEnd", dates[5]);
         ev.add("venue", clampStr(optString(rawEvent, "venue", "Can Tho City"), 200));
         ev.add("description", clampStr(optString(rawEvent, "description", ""), 600));
         int pricing = optInt(rawEvent, "pricingType", 0) == 1 ? 1 : 0;
@@ -576,12 +584,51 @@ final class EventAiBuilder {
         return (r * 299 + g * 587 + b * 114) / 1000 < 128;
     }
 
-    private static String sanitizeDateTime(String raw, int fallbackHoursAhead) {
+    private static String[] sanitizeEventWindow(String rawStart, String rawEnd) {
+        var zone = ZoneOffset.ofHours(7);
+        var now = Instant.now().atOffset(zone).toLocalDateTime();
+        var minStart = now.plusHours(1).withSecond(0).withNano(0);
+        java.time.LocalDateTime start = parseLocalDateTime(rawStart);
+        java.time.LocalDateTime end = parseLocalDateTime(rawEnd);
+        Duration span =
+                (start != null && end != null && end.isAfter(start))
+                        ? Duration.between(start, end)
+                        : Duration.ofHours(3);
+        if (span.toMinutes() < 30 || span.toDays() > 30) span = Duration.ofHours(3);
+        if (start == null) {
+            start = now.plusDays(7).withHour(14).withMinute(0).withSecond(0).withNano(0);
+        } else {
+            while (!start.isAfter(minStart)) {
+                start = start.plusYears(1);
+            }
+        }
+        end = start.plus(span);
+        var saleStart = now.withSecond(0).withNano(0);
+        var saleEnd = start;
+        var checkinStart = start.minusHours(1);
+        if (checkinStart.isBefore(saleStart)) checkinStart = saleStart;
+        var checkinEnd = end;
+        var fmt = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm");
+        return new String[] {
+            start.format(fmt),
+            end.format(fmt),
+            saleStart.format(fmt),
+            saleEnd.format(fmt),
+            checkinStart.format(fmt),
+            checkinEnd.format(fmt)
+        };
+    }
+
+    private static java.time.LocalDateTime parseLocalDateTime(String raw) {
         String s = raw == null ? "" : raw.trim();
         if (s.length() >= 16 && s.substring(0, 16).matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$")) {
-            return s.substring(0, 16);
+            try {
+                return java.time.LocalDateTime.parse(s.substring(0, 16));
+            } catch (Exception ignored) {
+                return null;
+            }
         }
-        return LOCAL_FMT.format(Instant.now().plus(Duration.ofHours(fallbackHoursAhead)));
+        return null;
     }
 
     private static String clampStr(String s, int max) {
