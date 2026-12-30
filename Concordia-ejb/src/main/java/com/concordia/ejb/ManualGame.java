@@ -181,4 +181,39 @@ AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND 
                 "previewId",
                 Tokens.issue(d, "preview", json("id", id)));
     }
+
+    static JsonObject deleteDraft(Db d) throws Exception {
+        d.allow("MODERATOR");
+        int id =
+                !d.s("previewId").isEmpty()
+                        ? Tokens.read(d, "preview", d.s("previewId")).getInt("id")
+                        : d.id("gameId");
+        var draft =
+                d.one(
+                        """
+SELECT GameID id,GameType kind,COALESCE(NULLIF(PromptIdea,''),Title) topic
+FROM MiniGameConfigs WITH(UPDLOCK,HOLDLOCK)
+WHERE GameID=? AND IsActive=0
+AND NOT EXISTS(SELECT 1 FROM CoinLedger WHERE GameID=MiniGameConfigs.GameID)
+AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND TargetID=MiniGameConfigs.GameID AND ActionType='PUBLISH')
+""",
+                        id);
+        if (draft.isEmpty())
+            throw new Unavailable("Draft not found or cannot be deleted after publication.");
+        check(d.update("DELETE FROM MiniGameConfigs WHERE GameID=? AND IsActive=0", id) == 1);
+        String reason = d.s("reason");
+        String details =
+                draft.getString("kind", "")
+                        + ": "
+                        + draft.getString("topic", "")
+                        + (reason.isEmpty() ? "" : " · " + reason);
+        if (details.length() > 300) details = details.substring(0, 300);
+        d.update(
+                "INSERT AuditLogs(ActorID,ActionType,TargetEntity,TargetID,Details)"
+                        + " VALUES(?,'DELETE_DRAFT','MiniGameConfigs',?,?)",
+                d.uid,
+                id,
+                details);
+        return json("id", id, "status", "DELETED");
+    }
 }

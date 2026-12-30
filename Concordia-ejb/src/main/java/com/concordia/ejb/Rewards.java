@@ -120,10 +120,14 @@ FROM Achievements a WHERE a.IsActive=1
                 return status("SAVED");
             case "games.generate":
                 return Assistant.generate(d);
+            case "games.chatGenerate":
+                return Assistant.chatGenerate(d);
             case "games.manual":
                 return ManualGame.manual(d);
             case "games.updateDraft":
                 return ManualGame.updateDraft(d);
+            case "games.deleteDraft":
+                return ManualGame.deleteDraft(d);
             case "games.publish":
                 check("on".equals(d.s("reviewed")));
                 var data = Tokens.read(d, "preview", d.s("previewId"));

@@ -261,6 +261,7 @@ export function openGameEditor(result, onDone) {
       <div class="row">
         ${btn(icon('plus', 15) + ' ' + (quiz ? 'Add question' : 'Add clue'), 'addQuestion', '', 'outline')}
         <button type="button" class="outline" data-save-draft>Save draft edits</button>
+        <button type="button" class="danger-outline" data-delete-draft>${icon('trash-2', 14)} Delete draft</button>
       </div>
       <label class="toggle"><input name="reviewed" type="checkbox" required>I checked every prompt and answer for accuracy before publishing.</label>
       <button class="primary" type="submit">Publish game</button>
@@ -271,6 +272,7 @@ export function openGameEditor(result, onDone) {
   const f = $('form', d);
   const editor = $('.question-editor', f);
   const saveBtn = $('[data-save-draft]', f);
+  const deleteBtn = $('[data-delete-draft]', f);
   const publishBtn = $('button[type=submit]', f);
   const reviewed = $('[name=reviewed]', f);
   const feedback = $('.feedback', f);
@@ -316,7 +318,18 @@ export function openGameEditor(result, onDone) {
       toast('Draft updated.');
       document.dispatchEvent(new Event('recordschange'));
       mountRecords();
-      onDone?.();
+      onDone?.({
+        type: 'saved',
+        draft: {
+          id: saved.id || gameId,
+          gameType: quiz ? '0' : '1',
+          title: saved.title || f.elements.title.value.trim(),
+          maxRewardCoins: Number(f.elements.maxRewardCoins.value),
+          questions: Array.isArray(saved.questions) ? saved.questions : questions,
+          previewId: saved.previewId,
+          published: false,
+        },
+      });
       return true;
     } catch (err) {
       if (d.open)
@@ -330,6 +343,18 @@ export function openGameEditor(result, onDone) {
     }
   };
   saveBtn.onclick = saveDraft;
+  if (deleteBtn) {
+    deleteBtn.onclick = () => {
+      if (deleteBtn.disabled) return;
+      confirmDeleteDraft(
+        { previewId, gameId, title: f.elements.title.value.trim() || result.title || result.topic },
+        () => {
+          d.close();
+          onDone?.({ type: 'deleted', id: gameId, previewId });
+        },
+      );
+    };
+  }
   f.onsubmit = async (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -359,7 +384,7 @@ export function openGameEditor(result, onDone) {
       toast('Game published.');
       document.dispatchEvent(new Event('recordschange'));
       mountRecords();
-      onDone?.();
+      onDone?.({ type: 'published', id: gameId, previewId });
     } catch (err) {
       if (d.open)
         feedback.textContent =
@@ -374,6 +399,509 @@ export function openGameEditor(result, onDone) {
 document.addEventListener('editgamedraft', (e) => {
   if (e.detail?.draft) openGameEditor(e.detail.draft, e.detail.onDone);
 });
+function confirmDeleteDraft(target, onDeleted) {
+  const title = target?.title || 'this draft';
+  const dlg = modal(
+    'Delete draft',
+    `<p style="margin:0">Permanently delete unpublished draft <strong>${esc(title)}</strong>? This removes it from Game versions and cannot be undone.</p>
+     <div class="row" style="justify-content:flex-end;margin-top:6px">
+       <button type="button" class="outline" data-do="close">Cancel</button>
+       <button type="button" class="danger-outline" data-confirm-delete-draft>${icon('trash-2', 14)} Delete draft</button>
+     </div>
+     <p class="feedback" role="status"></p>`,
+  );
+  const confirmBtn = $('[data-confirm-delete-draft]', dlg);
+  const feedback = $('.feedback', dlg);
+  confirmBtn.onclick = async () => {
+    if (confirmBtn.disabled) return;
+    confirmBtn.disabled = true;
+    confirmBtn.dataset.busy = 'true';
+    feedback.textContent = 'Deleting draft…';
+    try {
+      const payload = target?.previewId ? { previewId: target.previewId } : { gameId: target.gameId };
+      const res = await request('games.deleteDraft', payload);
+      if (!dlg.open) return;
+      if (res?.status !== 'DELETED') throw new Error();
+      dlg.close();
+      toast('Draft deleted.');
+      document.dispatchEvent(new Event('recordschange'));
+      mountRecords();
+      onDeleted?.();
+    } catch (err) {
+      if (dlg.open) {
+        feedback.textContent =
+          err?.reason || err?.message || 'Unable to delete this draft. It may already be published.';
+        confirmBtn.disabled = false;
+        delete confirmBtn.dataset.busy;
+      }
+    }
+  };
+}
+
+const AI_STARTER_PROMPTS = [
+  'Create a 5-question Millionaire quiz about Can Tho food & culture, max 10 coins',
+  'Create an 8-word Crossword about live music & festivals, medium difficulty',
+  'Create a hard 6-question Millionaire trivia about technology & innovation, max 8 coins',
+  'Create an easy 6-word Crossword about Vietnam landmarks, max 6 coins',
+];
+
+const aiState = {
+  messages: [],
+  draft: null,
+  input: '',
+  busy: false,
+  ctrl: null,
+};
+
+document.addEventListener('sessionchange', () => {
+  aiState.ctrl?.abort();
+  aiState.ctrl = null;
+  aiState.busy = false;
+  aiState.messages = [];
+  aiState.draft = null;
+  aiState.input = '';
+});
+
+function formatAiReply(text) {
+  return esc(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
+}
+
+function previewCrosswordGridHtml(questions) {
+  const cells = new Map();
+  let minCol = Infinity;
+  let minRow = Infinity;
+  let maxCol = -1;
+  let maxRow = -1;
+  questions.forEach((q, i) => {
+    const word = String(q.correct ?? q.answer ?? '').toUpperCase();
+    const dir = String(q.direction ?? 'ACROSS').toUpperCase();
+    const startCol = Number(q.column);
+    const startRow = Number(q.row);
+    if (!word || !Number.isInteger(startCol) || !Number.isInteger(startRow)) return;
+    for (let offset = 0; offset < word.length; offset++) {
+      const x = startCol + (dir === 'ACROSS' ? offset : 0);
+      const y = startRow + (dir === 'DOWN' ? offset : 0);
+      if (x < 0 || y < 0 || x >= 30 || y >= 30) continue;
+      minCol = Math.min(minCol, x);
+      minRow = Math.min(minRow, y);
+      maxCol = Math.max(maxCol, x);
+      maxRow = Math.max(maxRow, y);
+      const key = `${x}-${y}`;
+      if (!cells.has(key)) cells.set(key, { x, y, ch: word[offset], nums: [] });
+      if (offset === 0) cells.get(key).nums.push(i + 1);
+    }
+  });
+  if (!cells.size) return '';
+  const cols = maxCol - minCol + 1;
+  const rows = maxRow - minRow + 1;
+  return `<div class="ai-cw-board-wrap">
+    <div class="ai-cw-board" style="--cw-cols:${cols};--cw-rows:${rows}" aria-label="Crossword grid preview (${cols} by ${rows})">
+      ${[...cells.values()]
+        .map(
+          (c) =>
+            `<span class="ai-cw-cell" style="grid-column:${c.x - minCol + 1};grid-row:${c.y - minRow + 1}">${c.nums.length ? `<small>${esc(c.nums.join('/'))}</small>` : ''}<b>${esc(c.ch)}</b></span>`,
+        )
+        .join('')}
+    </div>
+  </div>`;
+}
+
+function previewQuestionsHtml(draft) {
+  const quiz = String(draft.gameType) === '0' || draft.kind === 'MILLIONAIRE';
+  const list = Array.isArray(draft.questions) ? draft.questions : [];
+  if (quiz) {
+    return `<ol class="ai-preview-quiz">${list
+      .map((q, i) => {
+        const opts = Array.isArray(q.choices) ? q.choices : Array.isArray(q.options) ? q.options : [];
+        const right = Number.isInteger(q.correct) ? q.correct : -1;
+        return `<li class="ai-preview-q">
+          <div class="ai-preview-q-head"><span class="ai-preview-idx">Q${i + 1}</span><strong>${esc(q.prompt)}</strong></div>
+          <ul class="ai-preview-choices">${opts
+            .map(
+              (c, n) =>
+                `<li class="${n === right ? 'is-correct' : ''}"><b>${String.fromCharCode(65 + n)}</b><span>${esc(c)}</span>${n === right ? '<em class="ai-correct-pill">Correct</em>' : ''}</li>`,
+            )
+            .join('')}</ul>
+        </li>`;
+      })
+      .join('')}</ol>`;
+  }
+  return `${previewCrosswordGridHtml(list)}
+    <ol class="ai-preview-clues">${list
+      .map((q, i) => {
+        const word = String(q.correct ?? q.answer ?? '').toUpperCase();
+        const dir = String(q.direction ?? 'ACROSS').toUpperCase() === 'DOWN' ? 'Down' : 'Across';
+        return `<li class="ai-preview-clue">
+          <span class="ai-preview-idx">${i + 1}</span>
+          <div class="ai-preview-clue-body">
+            <span class="ai-preview-dir">${esc(dir)}</span>
+            <p>${esc(q.prompt)}</p>
+          </div>
+          <code class="ai-preview-word">${esc(word)}</code>
+        </li>`;
+      })
+      .join('')}</ol>`;
+}
+
+function aiGameStudioHtml() {
+  return `<div class="ai-game-split" data-ai-game-studio>
+    <section class="panel ai-game-chat" aria-label="AI game chat">
+      <div class="ai-game-head">
+        <div class="ai-game-title">
+          <span class="ai-game-mark">${icon('sparkles', 16)}</span>
+          <div>
+            <h2>AI Game Studio</h2>
+            <small>Describe a Millionaire quiz or Crossword</small>
+          </div>
+        </div>
+        <button type="button" class="outline tool-mini-btn" data-ai-game-reset title="Start a new chat">
+          ${icon('rotate-ccw', 14)}<span>New chat</span>
+        </button>
+      </div>
+      <div class="ai-game-log" role="log" aria-live="polite" aria-label="AI conversation"></div>
+      <div class="ai-game-status" role="status"></div>
+      <form class="ai-game-composer" data-ai-game-form>
+        <div class="ai-game-pill">
+          <textarea name="prompt" rows="1" maxlength="1200" aria-label="Describe the mini-game you want" placeholder="e.g. 6-question Millionaire about Can Tho culture, max 8 coins…"></textarea>
+          <button type="submit" class="ai-game-send" data-ai-game-send aria-label="Send message">${icon('arrow-up', 16)}</button>
+        </div>
+        <small class="ai-game-hint">Supports Millionaire &amp; Crossword (1–20 items, 0–10 coins). Ask follow-ups to revise the active draft.</small>
+      </form>
+    </section>
+    <section class="panel ai-game-preview" aria-label="Live draft preview" data-ai-game-preview></section>
+  </div>`;
+}
+
+function mountAiGameStudio() {
+  const root = $('[data-ai-game-studio]');
+  if (!root || root.dataset.mounted === '1') return;
+  root.dataset.mounted = '1';
+
+  const logEl = $('.ai-game-log', root);
+  const statusEl = $('.ai-game-status', root);
+  const formEl = $('[data-ai-game-form]', root);
+  const inputEl = $('textarea[name=prompt]', formEl);
+  const sendBtn = $('[data-ai-game-send]', formEl);
+  const resetBtn = $('[data-ai-game-reset]', root);
+  const previewEl = $('[data-ai-game-preview]', root);
+
+  const syncComposer = () => {
+    sendBtn.disabled = aiState.busy || !inputEl.value.trim();
+    resetBtn.disabled = aiState.busy;
+    inputEl.disabled = aiState.busy;
+    inputEl.style.height = 'auto';
+    if (inputEl.scrollHeight > 0) {
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 112) + 'px';
+    }
+    aiState.input = inputEl.value;
+  };
+
+  const renderChat = () => {
+    if (!logEl.isConnected) return;
+    if (!aiState.messages.length) {
+      logEl.innerHTML = `<div class="ai-game-empty">
+        <span class="ai-game-empty-badge">${icon('sparkles', 22)}</span>
+        <h3>What mini-game would you like to build?</h3>
+        <p>Describe the topic, game type, difficulty, or coin limit in plain language. AI will generate a reviewable draft on the right.</p>
+        <div class="ai-game-chips">${AI_STARTER_PROMPTS.map(
+          (p) => `<button type="button" class="ai-game-chip" data-ai-starter>${esc(p)}${icon('arrow-up-right', 14)}</button>`,
+        ).join('')}</div>
+      </div>`;
+      paint();
+      return;
+    }
+    logEl.innerHTML = aiState.messages
+      .map((m, idx) =>
+        m.role === 'user'
+          ? `<div class="ai-game-msg ai-game-msg-user"><div class="ai-game-bubble">${esc(m.text).replace(/\n/g, '<br>')}</div></div>`
+          : `<div class="ai-game-msg ai-game-msg-assistant">
+              <span class="ai-game-avatar">${icon('sparkles', 13)}</span>
+              <div class="ai-game-reply">
+                ${
+                  m.pending
+                    ? '<span class="ai-game-typing" role="status">Generating draft…</span>'
+                    : `<div class="ai-game-reply-text">${formatAiReply(m.text)}</div>
+                      ${m.meta ? `<span class="ai-game-meta-pill">${icon('check-circle-2', 13)}${esc(m.meta)}</span>` : ''}
+                      ${m.failed ? `<button type="button" class="outline tool-mini-btn ai-game-retry" data-ai-retry="${idx}">Retry</button>` : ''}`
+                }
+              </div>
+            </div>`,
+      )
+      .join('');
+    paint();
+    logEl.scrollTop = logEl.scrollHeight;
+  };
+
+  const renderPreview = () => {
+    if (!previewEl.isConnected) return;
+    const draft = aiState.draft;
+    if (!draft || !Array.isArray(draft.questions) || !draft.questions.length) {
+      previewEl.innerHTML = `<div class="ai-preview-blank">
+        <span class="ai-preview-blank-icon">${icon('dices', 24)}</span>
+        <h3>Live draft preview</h3>
+        <p>Your generated Millionaire quiz or Crossword grid will appear here as soon as AI creates a draft.</p>
+        <p class="ai-preview-sub">You can refine questions via chat, tweak them manually in the editor, and publish after review.</p>
+      </div>`;
+      paint();
+      return;
+    }
+    const quiz = String(draft.gameType) === '0' || draft.kind === 'MILLIONAIRE';
+    const count = draft.questions.length;
+    const cap = Number.isFinite(Number(draft.maxRewardCoins)) ? Number(draft.maxRewardCoins) : 10;
+    const published = draft.published === true;
+    previewEl.innerHTML = `
+      <div class="ai-preview-head">
+        <div class="ai-preview-badges">
+          <span class="badge">${quiz ? 'Millionaire' : 'Crossword'}</span>
+          <span class="status-badge" data-tone="${published ? 'ok' : 'warn'}">${published ? 'Published' : 'Draft'}</span>
+          <span class="ai-preview-stat">${count} ${quiz ? (count === 1 ? 'question' : 'questions') : count === 1 ? 'clue' : 'clues'}</span>
+          <span class="ai-preview-stat">Up to ${cap} coins</span>
+        </div>
+        <h3>${esc(draft.title || (quiz ? 'Millionaire Quiz' : 'Crossword Puzzle'))}</h3>
+      </div>
+      <div class="ai-preview-scroll">${previewQuestionsHtml(draft)}</div>
+      <div class="ai-preview-foot">
+        ${
+          published
+            ? `<div class="ai-preview-locked">
+                <span class="status-badge" data-tone="ok">Published · Terms locked</span>
+                <button type="button" class="outline" data-ai-preview-new>${icon('plus', 14)} Start new game</button>
+              </div>`
+            : `<label class="toggle ai-preview-check">
+                <input type="checkbox" data-ai-preview-reviewed>
+                <span>I checked every prompt and answer for accuracy before publishing.</span>
+              </label>
+              <div class="ai-preview-actions">
+                <div class="row" style="gap:8px;flex-wrap:wrap">
+                  <button type="button" class="outline" data-ai-preview-edit>${icon('pencil', 14)} Edit in editor</button>
+                  <button type="button" class="danger-outline" data-ai-preview-delete>${icon('trash-2', 14)} Delete draft</button>
+                </div>
+                <button type="button" class="primary" data-ai-preview-publish disabled>Publish game</button>
+              </div>
+              <p class="feedback" role="status" data-ai-preview-feedback></p>`
+        }
+      </div>`;
+    paint();
+
+    const newBtn = $('[data-ai-preview-new]', previewEl);
+    if (newBtn) newBtn.onclick = () => resetChat();
+
+    const editBtn = $('[data-ai-preview-edit]', previewEl);
+    if (editBtn) {
+      editBtn.onclick = () => {
+        if (!aiState.draft) return;
+        openGameEditor(aiState.draft, (evt) => {
+          if (evt?.type === 'saved' && evt.draft) {
+            aiState.draft = { ...evt.draft, published: false };
+            renderPreview();
+          } else if (evt?.type === 'published') {
+            if (aiState.draft) aiState.draft.published = true;
+            renderPreview();
+          } else if (evt?.type === 'deleted') {
+            aiState.draft = null;
+            renderPreview();
+          }
+        });
+      };
+    }
+
+    const delBtn = $('[data-ai-preview-delete]', previewEl);
+    if (delBtn) {
+      delBtn.onclick = () => {
+        if (!aiState.draft || aiState.busy) return;
+        confirmDeleteDraft(
+          {
+            previewId: aiState.draft.previewId,
+            gameId: aiState.draft.id,
+            title: aiState.draft.title,
+          },
+          () => {
+            aiState.draft = null;
+            renderPreview();
+          },
+        );
+      };
+    }
+
+    const reviewBox = $('[data-ai-preview-reviewed]', previewEl);
+    const publishBtn = $('[data-ai-preview-publish]', previewEl);
+    const feedbackEl = $('[data-ai-preview-feedback]', previewEl);
+    if (reviewBox && publishBtn) {
+      reviewBox.onchange = () => {
+        publishBtn.disabled = !reviewBox.checked || aiState.busy;
+        if (feedbackEl) feedbackEl.textContent = '';
+      };
+      publishBtn.onclick = async () => {
+        if (publishBtn.disabled || !aiState.draft?.previewId) return;
+        publishBtn.disabled = true;
+        if (editBtn) editBtn.disabled = true;
+        publishBtn.dataset.busy = 'true';
+        if (feedbackEl) feedbackEl.textContent = 'Publishing…';
+        try {
+          const res = await request('games.publish', {
+            previewId: aiState.draft.previewId,
+            reviewed: 'on',
+          });
+          if (!previewEl.isConnected) return;
+          if (res?.status !== 'PUBLISHED') throw new Error();
+          aiState.draft.published = true;
+          toast('Game published.');
+          document.dispatchEvent(new Event('recordschange'));
+          mountRecords();
+          renderPreview();
+        } catch (err) {
+          if (previewEl.isConnected) {
+            if (feedbackEl)
+              feedbackEl.textContent =
+                err?.reason || err?.message || 'Unable to publish this draft. Try again.';
+            publishBtn.disabled = !reviewBox.checked;
+            if (editBtn) editBtn.disabled = false;
+            delete publishBtn.dataset.busy;
+          }
+        }
+      };
+    }
+  };
+
+  const resetChat = () => {
+    if (aiState.busy) return;
+    aiState.ctrl?.abort();
+    aiState.ctrl = null;
+    aiState.messages = [];
+    aiState.draft = null;
+    inputEl.value = '';
+    if (statusEl) statusEl.textContent = '';
+    syncComposer();
+    renderChat();
+    renderPreview();
+    inputEl.focus();
+  };
+
+  const sendPrompt = async (rawText) => {
+    const text = String(rawText ?? inputEl.value).trim();
+    if (!text || aiState.busy) return;
+
+    const historyPayload = aiState.messages
+      .filter((m) => !m.pending && !m.failed && m.text?.trim())
+      .slice(-15)
+      .map((m) => ({ role: m.role, text: m.text.slice(0, 1200) }));
+    historyPayload.push({ role: 'user', text: text.slice(0, 1200) });
+
+    aiState.messages.push({ role: 'user', text });
+    const pendingMsg = { role: 'assistant', text: '', pending: true };
+    aiState.messages.push(pendingMsg);
+    aiState.messages = aiState.messages.slice(-30);
+
+    aiState.busy = true;
+    const ctrl = (aiState.ctrl = new AbortController());
+    inputEl.value = '';
+    if (statusEl) statusEl.textContent = 'Working with Gemini…';
+    syncComposer();
+    renderChat();
+
+    const timer = setTimeout(() => ctrl.abort(), 65000);
+    try {
+      const activePreviewId =
+        aiState.draft && !aiState.draft.published ? aiState.draft.previewId || '' : '';
+      const res = await request(
+        'games.chatGenerate',
+        {
+          messages: historyPayload,
+          ...(activePreviewId ? { previewId: activePreviewId } : {}),
+        },
+        ctrl.signal,
+      );
+      if (aiState.ctrl !== ctrl) return;
+      if (!res?.reply) throw new Error();
+      pendingMsg.pending = false;
+      pendingMsg.text = res.reply;
+      if (res.action === 'draft' && res.draft?.previewId && Array.isArray(res.draft.questions)) {
+        const d = res.draft;
+        const quiz = String(d.gameType) === '0' || d.kind === 'MILLIONAIRE';
+        const cnt = d.questions.length;
+        aiState.draft = { ...d, published: false };
+        pendingMsg.meta = `${res.updated ? 'Draft updated' : 'Draft created'} · ${quiz ? 'Millionaire' : 'Crossword'} · ${cnt} ${quiz ? (cnt === 1 ? 'question' : 'questions') : cnt === 1 ? 'clue' : 'clues'}`;
+        document.dispatchEvent(new Event('recordschange'));
+        mountRecords();
+      }
+    } catch (err) {
+      if (aiState.ctrl !== ctrl) return;
+      pendingMsg.pending = false;
+      pendingMsg.failed = true;
+      pendingMsg.retryText = text;
+      pendingMsg.text =
+        err?.reason ||
+        err?.message ||
+        'AI is unavailable right now. You can retry or switch to Manual builder.';
+    } finally {
+      clearTimeout(timer);
+      if (aiState.ctrl === ctrl) {
+        aiState.ctrl = null;
+        aiState.busy = false;
+        if (statusEl) statusEl.textContent = '';
+        if (root.isConnected) {
+          syncComposer();
+          renderChat();
+          renderPreview();
+          inputEl.focus({ preventScroll: true });
+        }
+      }
+    }
+  };
+
+  resetBtn.onclick = resetChat;
+  inputEl.oninput = syncComposer;
+  inputEl.onkeydown = (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      formEl.requestSubmit();
+    }
+  };
+  formEl.onsubmit = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    sendPrompt();
+  };
+  logEl.addEventListener('click', (e) => {
+    if (aiState.busy) return;
+    const starter = e.target.closest('[data-ai-starter]');
+    if (starter) {
+      sendPrompt(starter.textContent.trim());
+      return;
+    }
+    const retry = e.target.closest('[data-ai-retry]');
+    if (retry) {
+      const idx = Number(retry.dataset.aiRetry);
+      const msg = aiState.messages[idx];
+      const retryText = msg?.retryText;
+      if (retryText) {
+        aiState.messages.splice(Math.max(0, idx - 1), 2);
+        sendPrompt(retryText);
+      }
+    }
+  });
+
+  inputEl.value = aiState.input;
+  syncComposer();
+  renderChat();
+  renderPreview();
+}
+
+document.addEventListener('pagerendered', mountAiGameStudio);
+document.addEventListener('click', (e) => {
+  const tab = e.target.closest?.('[data-do="segTab"][data-id="mod-games:2"]');
+  if (!tab) return;
+  requestAnimationFrame(() => {
+    const input = $('[data-ai-game-studio] textarea[name=prompt]');
+    if (!input) return;
+    input.style.height = 'auto';
+    if (input.scrollHeight > 0) input.style.height = Math.min(input.scrollHeight, 112) + 'px';
+    input.focus({ preventScroll: true });
+  });
+});
+
 export const gameStudio = () =>
   segTabs('mod-games', ['Game versions', 'Prize wheel', 'AI generator', 'Manual builder']) +
   `<div data-tab-panel="mod-games" data-tab-index="0">` +
@@ -384,7 +912,7 @@ export const gameStudio = () =>
   `</div><div data-tab-panel="mod-games" data-tab-index="1" hidden>` +
   panel('Prize wheel builder', form('wheel', `<div class="wheel-stage"><div class="odds-art" aria-hidden="true"></div><output id="sum" aria-live="polite">Allocate 100% across all segments</output></div><div id="slices" class="stack">${slice(0)}${slice(1)}</div><div class="row">${btn(icon('plus', 15) + ' Add segment', 'addSlice', '', 'outline')}</div>`, 'Save wheel draft')) +
   `</div><div data-tab-panel="mod-games" data-tab-index="2" hidden>` +
-  panel('AI game generator', form('generateGame', `<div class="form-grid-2">${select('Game', 'gameType', ['Millionaire', 'Crossword'])}${select('Difficulty', 'difficulty', ['Easy', 'Medium', 'Hard'])}</div>${field('Topic', 'promptIdea', '', 'text', 'required placeholder="e.g. Can Tho food & culture"')}<div class="form-grid-2">${field('Questions', 'count', '5', 'number', 'min="1" max="20" required')}${field('Coin limit', 'maxRewardCoins', '10', 'number', 'min="0" max="10" required')}</div>`, 'Generate preview')) +
+  aiGameStudioHtml() +
   `</div><div data-tab-panel="mod-games" data-tab-index="3" hidden>` +
   panel(
     'Manual game builder',

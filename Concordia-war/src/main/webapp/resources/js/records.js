@@ -34,7 +34,7 @@ const choices = {
     CONFIRM_PAID: 'Reconciled as paid', CONFIRM_FAILED: 'Reconciled as failed · restore funds',
   },
   milestones: { PUBLISH: 'Publish locked milestone' },
-  games: { PUBLISH: 'Publish game', DEACTIVATE: 'Deactivate game' },
+  games: { PUBLISH: 'Publish game', DEACTIVATE: 'Deactivate game', DELETE_DRAFT: 'Delete draft' },
   offers: { PUBLISH: 'Publish locked terms', ARCHIVE: 'Archive', RESTORE: 'Restore' },
 };
 function filters(root) {
@@ -423,6 +423,7 @@ function eligible(view, action, row) {
   if (['milestones', 'games'].includes(view) && action === 'PUBLISH')
     return row.status === 'DRAFT' && row.validated === true;
   if (view === 'games' && action === 'DEACTIVATE') return row.status === 'ACTIVE';
+  if (view === 'games' && action === 'DELETE_DRAFT') return row.status === 'DRAFT' && row.editable === true;
   if (view === 'offers' && action === 'PUBLISH')
     return (
       row.status === 'DRAFT' && row.stock > 0 && row.budget > 0 && Date.parse(row.expiresAt) > Date.now()

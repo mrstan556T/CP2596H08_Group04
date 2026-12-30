@@ -327,6 +327,42 @@ final class Assistant {
         }
     }
 
+    private static String completeConversation(
+            String[] gemini,
+            String systemPrompt,
+            JsonArray contents,
+            boolean structured,
+            JsonObject schema)
+            throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return invokeConversation(gemini, systemPrompt, contents, structured, schema);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new Unavailable("AI interrupted.");
+            } catch (Exception failure) {
+                last = failure;
+                System.getLogger("Concordia")
+                        .log(
+                                System.Logger.Level.WARNING,
+                                "AI conversation attempt {0} failed: {1}: {2}",
+                                attempt + 1,
+                                failure.getClass().getSimpleName(),
+                                failure.getMessage());
+                if (attempt == 0) {
+                    try {
+                        Thread.sleep(600);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw new Unavailable("AI interrupted.");
+                    }
+                }
+            }
+        }
+        throw (last instanceof Unavailable u) ? u : new Unavailable("AI unavailable.");
+    }
+
     private static String invoke(
             String[] gemini,
             String systemPrompt,
@@ -334,26 +370,38 @@ final class Assistant {
             boolean structured,
             JsonObject schema)
             throws Exception {
+        var contents =
+                Json.createArrayBuilder()
+                        .add(
+                                json(
+                                        "role",
+                                        "user",
+                                        "parts",
+                                        Json.createArrayBuilder()
+                                                .add(json("text", prompt))
+                                                .build()))
+                        .build();
+        return invokeConversation(gemini, systemPrompt, contents, structured, schema);
+    }
+
+    private static String invokeConversation(
+            String[] gemini,
+            String systemPrompt,
+            JsonArray contents,
+            boolean structured,
+            JsonObject schema)
+            throws Exception {
         String model = gemini[0], key = gemini[1];
         var gen =
                 Json.createObjectBuilder()
                         .add("responseMimeType", structured ? "application/json" : "text/plain");
+        if (structured) gen.add("maxOutputTokens", 4096);
         if (structured && schema != null) gen.add("responseSchema", schema);
         if (model.startsWith("gemini-3") && !model.contains("lite"))
             gen.add("thinkingConfig", json("thinkingLevel", "low"));
         var builder =
                 Json.createObjectBuilder()
-                        .add(
-                                "contents",
-                                Json.createArrayBuilder()
-                                        .add(
-                                                json(
-                                                        "role",
-                                                        "user",
-                                                        "parts",
-                                                        Json.createArrayBuilder()
-                                                                .add(json("text", prompt))
-                                                                .build())))
+                        .add("contents", contents)
                         .add("generationConfig", gen.build());
         if (systemPrompt != null && !systemPrompt.isBlank())
             builder.add(
@@ -1036,41 +1084,91 @@ FROM AuditLogs GROUP BY ActionType,TargetEntity ORDER BY MAX(CreatedAt) DESC
         record Placed(String prompt, String word, int row, int col, String dir) {}
         Map<Integer, Character> grid = new HashMap<>();
         List<Placed> placed = new ArrayList<>();
+        int minR = 30, maxR = -1, minC = 30, maxC = -1;
 
-        for (Entry entry : entries) {
-            if (placed.isEmpty()) {
-                int r = 10, c = Math.max(0, (30 - entry.word.length()) / 2);
-                for (int i = 0; i < entry.word.length(); i++)
-                    grid.put(r * 30 + (c + i), entry.word.charAt(i));
-                placed.add(new Placed(entry.prompt, entry.word, r, c, "ACROSS"));
-                continue;
-            }
-            Placed best = null;
-            int bestScore = -1;
-            for (var existing : placed) {
-                String dir = existing.dir.equals("ACROSS") ? "DOWN" : "ACROSS";
-                for (int i = 0; i < existing.word.length(); i++) {
-                    char target = existing.word.charAt(i);
-                    int er = existing.row + (existing.dir.equals("DOWN") ? i : 0);
-                    int ec = existing.col + (existing.dir.equals("ACROSS") ? i : 0);
-                    for (int j = 0; j < entry.word.length(); j++) {
-                        if (entry.word.charAt(j) != target) continue;
-                        int sr = dir.equals("DOWN") ? er - j : er;
-                        int sc = dir.equals("ACROSS") ? ec - j : ec;
-                        int score = scorePlacement(grid, entry.word, sr, sc, dir);
-                        if (score > bestScore) {
-                            bestScore = score;
-                            best = new Placed(entry.prompt, entry.word, sr, sc, dir);
+        var first = entries.get(0);
+        int startR = 14, startC = Math.max(0, (30 - first.word.length()) / 2);
+        for (int i = 0; i < first.word.length(); i++)
+            grid.put(startR * 30 + (startC + i), first.word.charAt(i));
+        placed.add(new Placed(first.prompt, first.word, startR, startC, "ACROSS"));
+        minR = maxR = startR;
+        minC = startC;
+        maxC = startC + first.word.length() - 1;
+
+        List<Entry> pending = new ArrayList<>(entries.subList(1, entries.size()));
+        boolean progress = true;
+        while (progress && !pending.isEmpty()) {
+            progress = false;
+            var it = pending.iterator();
+            while (it.hasNext()) {
+                Entry entry = it.next();
+                Placed best = null;
+                int bestCrosses = -1;
+                int bestArea = Integer.MAX_VALUE;
+                for (var existing : placed) {
+                    String dir = existing.dir.equals("ACROSS") ? "DOWN" : "ACROSS";
+                    for (int i = 0; i < existing.word.length(); i++) {
+                        char target = existing.word.charAt(i);
+                        int er = existing.row + (existing.dir.equals("DOWN") ? i : 0);
+                        int ec = existing.col + (existing.dir.equals("ACROSS") ? i : 0);
+                        for (int j = 0; j < entry.word.length(); j++) {
+                            if (entry.word.charAt(j) != target) continue;
+                            int sr = dir.equals("DOWN") ? er - j : er;
+                            int sc = dir.equals("ACROSS") ? ec - j : ec;
+                            int crosses = scorePlacement(grid, entry.word, sr, sc, dir);
+                            if (crosses <= 0) continue;
+                            int endR = sr + (dir.equals("DOWN") ? entry.word.length() - 1 : 0);
+                            int endC = sc + (dir.equals("ACROSS") ? entry.word.length() - 1 : 0);
+                            int area =
+                                    (Math.max(maxR, endR) - Math.min(minR, sr) + 1)
+                                            * (Math.max(maxC, endC) - Math.min(minC, sc) + 1);
+                            if (crosses > bestCrosses
+                                    || (crosses == bestCrosses && area < bestArea)) {
+                                bestCrosses = crosses;
+                                bestArea = area;
+                                best = new Placed(entry.prompt, entry.word, sr, sc, dir);
+                            }
                         }
                     }
                 }
+                if (best != null) {
+                    for (int i = 0; i < best.word.length(); i++) {
+                        int r = best.row + (best.dir.equals("DOWN") ? i : 0);
+                        int c = best.col + (best.dir.equals("ACROSS") ? i : 0);
+                        grid.put(r * 30 + c, best.word.charAt(i));
+                        minR = Math.min(minR, r);
+                        maxR = Math.max(maxR, r);
+                        minC = Math.min(minC, c);
+                        maxC = Math.max(maxC, c);
+                    }
+                    placed.add(best);
+                    it.remove();
+                    progress = true;
+                }
             }
-            if (best == null) {
-                for (int r = 0; r < 30 && best == null; r += 2) {
-                    for (int c = 0; c <= 30 - entry.word.length(); c++) {
-                        if (canPlaceSeparate(grid, entry.word, r, c, "ACROSS")) {
-                            best = new Placed(entry.prompt, entry.word, r, c, "ACROSS");
-                            break;
+        }
+
+        // Place any remaining uncrossed words tightly beside/below the current bounding box.
+        for (Entry entry : pending) {
+            Placed best = null;
+            int bestArea = Integer.MAX_VALUE;
+            int bestSpan = Integer.MAX_VALUE;
+            for (String dir : new String[] {"ACROSS", "DOWN"}) {
+                int maxRowStart = dir.equals("DOWN") ? 30 - entry.word.length() : 29;
+                int maxColStart = dir.equals("ACROSS") ? 30 - entry.word.length() : 29;
+                for (int r = 0; r <= maxRowStart; r++) {
+                    for (int c = 0; c <= maxColStart; c++) {
+                        if (!canPlaceSeparate(grid, entry.word, r, c, dir)) continue;
+                        int endR = r + (dir.equals("DOWN") ? entry.word.length() - 1 : 0);
+                        int endC = c + (dir.equals("ACROSS") ? entry.word.length() - 1 : 0);
+                        int h = Math.max(maxR, endR) - Math.min(minR, r) + 1;
+                        int w = Math.max(maxC, endC) - Math.min(minC, c) + 1;
+                        int area = h * w;
+                        int span = Math.max(h, w);
+                        if (area < bestArea || (area == bestArea && span < bestSpan)) {
+                            bestArea = area;
+                            bestSpan = span;
+                            best = new Placed(entry.prompt, entry.word, r, c, dir);
                         }
                     }
                 }
@@ -1080,16 +1178,15 @@ FROM AuditLogs GROUP BY ActionType,TargetEntity ORDER BY MAX(CreatedAt) DESC
                     int r = best.row + (best.dir.equals("DOWN") ? i : 0);
                     int c = best.col + (best.dir.equals("ACROSS") ? i : 0);
                     grid.put(r * 30 + c, best.word.charAt(i));
+                    minR = Math.min(minR, r);
+                    maxR = Math.max(maxR, r);
+                    minC = Math.min(minC, c);
+                    maxC = Math.max(maxC, c);
                 }
                 placed.add(best);
             }
         }
         check(!placed.isEmpty());
-        int minR = 30, minC = 30;
-        for (var p : placed) {
-            minR = Math.min(minR, p.row);
-            minC = Math.min(minC, p.col);
-        }
         var out = Json.createArrayBuilder();
         for (var p : placed) {
             out.add(
@@ -1197,5 +1294,314 @@ FROM AuditLogs GROUP BY ActionType,TargetEntity ORDER BY MAX(CreatedAt) DESC
                         .add("questions", questions)
                         .build();
         return ManualGame.manual(new Db(d.connection, input, d.uid, d.role));
+    }
+
+    private static JsonObject chatGameSchema() {
+        var qProps =
+                Json.createObjectBuilder()
+                        .add("prompt", json("type", "STRING"))
+                        .add("choices", json("type", "ARRAY", "items", json("type", "STRING")))
+                        .add("correctIndex", json("type", "INTEGER"))
+                        .add("answerWord", json("type", "STRING"))
+                        .build();
+        var qReq =
+                Json.createArrayBuilder()
+                        .add("prompt")
+                        .add("choices")
+                        .add("correctIndex")
+                        .add("answerWord")
+                        .build();
+        var topReq =
+                Json.createArrayBuilder()
+                        .add("action")
+                        .add("reply")
+                        .add("gameType")
+                        .add("title")
+                        .add("maxRewardCoins")
+                        .add("questions")
+                        .build();
+        return json(
+                "type",
+                "OBJECT",
+                "properties",
+                json(
+                        "action",
+                        json(
+                                "type",
+                                "STRING",
+                                "enum",
+                                Json.createArrayBuilder().add("draft").add("clarify").build()),
+                        "reply",
+                        json("type", "STRING"),
+                        "gameType",
+                        json(
+                                "type",
+                                "STRING",
+                                "enum",
+                                Json.createArrayBuilder()
+                                        .add("MILLIONAIRE")
+                                        .add("CROSSWORD")
+                                        .build()),
+                        "title",
+                        json("type", "STRING"),
+                        "maxRewardCoins",
+                        json("type", "INTEGER"),
+                        "questions",
+                        json(
+                                "type",
+                                "ARRAY",
+                                "items",
+                                json(
+                                        "type",
+                                        "OBJECT",
+                                        "properties",
+                                        qProps,
+                                        "required",
+                                        qReq))),
+                "required",
+                topReq);
+    }
+
+    private static JsonArray normalizeQuizQuestions(JsonArray raw) {
+        var out = Json.createArrayBuilder();
+        int count = 0;
+        for (var val : raw) {
+            if (!(val instanceof JsonObject q) || count >= 20) continue;
+            String prompt = str(q, "prompt").strip();
+            if (prompt.isEmpty()) continue;
+            if (prompt.length() > 300) prompt = prompt.substring(0, 300).strip();
+            var rawChoices = q.get("choices");
+            if (!(rawChoices instanceof JsonArray arr) || arr.size() < 4) continue;
+            List<String> choices = new ArrayList<>(4);
+            Set<String> seen = new HashSet<>();
+            for (int i = 0; i < arr.size() && choices.size() < 4; i++) {
+                if (!(arr.get(i) instanceof JsonString s)) continue;
+                String opt = s.getString().strip();
+                if (opt.length() > 200) opt = opt.substring(0, 200).strip();
+                if (!opt.isEmpty() && seen.add(opt.toLowerCase(Locale.ROOT))) choices.add(opt);
+            }
+            if (choices.size() != 4) continue;
+            int correct = 0;
+            if (q.get("correctIndex") instanceof JsonNumber n) correct = n.intValue();
+            else if (q.get("correct") instanceof JsonNumber n) correct = n.intValue();
+            if (correct < 0 || correct > 3) correct = 0;
+            var builtChoices = Json.createArrayBuilder();
+            for (String c : choices) builtChoices.add(c);
+            out.add(json("prompt", prompt, "choices", builtChoices.build(), "correct", correct));
+            count++;
+        }
+        return out.build();
+    }
+
+    private static JsonArray normalizeCrosswordInput(JsonArray raw) {
+        var out = Json.createArrayBuilder();
+        int count = 0;
+        for (var val : raw) {
+            if (!(val instanceof JsonObject q) || count >= 20) continue;
+            String prompt = str(q, "prompt").strip();
+            String word = str(q, "answerWord").strip();
+            if (word.isEmpty()) word = str(q, "correct").strip();
+            word = word.toUpperCase(Locale.ROOT).replaceAll("[^A-Z]", "");
+            if (prompt.isEmpty() || word.length() < 2 || word.length() > 25) continue;
+            if (prompt.length() > 300) prompt = prompt.substring(0, 300).strip();
+            out.add(json("prompt", prompt, "correct", word));
+            count++;
+        }
+        return out.build();
+    }
+
+    static JsonObject chatGenerate(Db d) throws Exception {
+        d.allow("MODERATOR");
+        var rawMessages = d.input.get("messages");
+        check(rawMessages instanceof JsonArray);
+        var msgArr = (JsonArray) rawMessages;
+        check(!msgArr.isEmpty() && msgArr.size() <= 16);
+
+        var contents = Json.createArrayBuilder();
+        String lastUserText = "";
+        String lastRole = "";
+        for (var item : msgArr) {
+            check(item instanceof JsonObject);
+            var m = (JsonObject) item;
+            String role = str(m, "role").strip().toLowerCase(Locale.ROOT);
+            String text = str(m, "text").strip();
+            check(("user".equals(role) || "assistant".equals(role)) && !text.isEmpty());
+            if (text.length() > 1200) text = text.substring(0, 1200).strip();
+            lastRole = role;
+            if ("user".equals(role)) lastUserText = text;
+            contents.add(
+                    json(
+                            "role",
+                            "assistant".equals(role) ? "model" : "user",
+                            "parts",
+                            Json.createArrayBuilder().add(json("text", text)).build()));
+        }
+        check("user".equals(lastRole) && !lastUserText.isEmpty());
+
+        String previewId = d.s("previewId");
+        int existingDraftId = 0;
+        String existingKind = "";
+        String existingContext = "";
+        if (!previewId.isEmpty()) {
+            try {
+                int id = Tokens.read(d, "preview", previewId).getInt("id");
+                var row =
+                        d.one(
+                                """
+SELECT GameID id,GameType kind,PromptIdea topic,ContentJson content,MaxRewardCoins cap
+FROM MiniGameConfigs
+WHERE GameID=? AND IsActive=0
+AND NOT EXISTS(SELECT 1 FROM CoinLedger WHERE GameID=MiniGameConfigs.GameID)
+AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND TargetID=MiniGameConfigs.GameID AND ActionType='PUBLISH')
+""",
+                                id);
+                if (!row.isEmpty()) {
+                    existingDraftId = row.getInt("id");
+                    existingKind = row.getString("kind", "");
+                    existingContext =
+                            json(
+                                            "gameType",
+                                            existingKind,
+                                            "title",
+                                            row.getString("topic", ""),
+                                            "maxRewardCoins",
+                                            row.getInt("cap", 10),
+                                            "content",
+                                            parse(row.getString("content", "{}")))
+                                    .toString();
+                }
+            } catch (Exception ignored) {
+                // Expired or locked preview token: fall back to creating a new draft.
+            }
+        }
+
+        StringBuilder sys =
+                new StringBuilder(
+                        """
+You are CONCORDIA's AI Mini-Game Studio assistant helping a Moderator design daily mini-game drafts.
+Supported game types:
+1) MILLIONAIRE (Vietnamese: trắc nghiệm, ai là triệu phú, quiz): multiple-choice trivia. Every item in "questions" MUST have:
+   - "prompt": clear English question (<=250 chars)
+   - "choices": array of exactly 4 distinct, plausible English options (<=150 chars each)
+   - "correctIndex": integer 0..3 matching the single right option
+   - "answerWord": ""
+2) CROSSWORD (Vietnamese: ô chữ, giải ô chữ): intersecting word puzzle. Every item in "questions" MUST have:
+   - "prompt": concise English clue (<=250 chars)
+   - "choices": []
+   - "correctIndex": 0
+   - "answerWord": single uppercase English word (3..14 letters A-Z only, no spaces/punctuation, sharing common letters so words can cross)
+
+Rules:
+- Whenever the moderator gives any topic, theme, game idea, or edit request, ALWAYS set "action" to "draft" and generate the full ready-to-review game immediately.
+- If the moderator omits parameters, choose sensible defaults: gameType="MILLIONAIRE", 5 questions, Medium difficulty, maxRewardCoins=10.
+- Respect requested counts (1..20) and coin limits (0..10).
+- Only set "action" to "clarify" (with questions=[]) if the message has no topic/game request at all (e.g. a greeting) or asks for Lucky Wheel / Prize Wheel (politely explain Prize Wheel is configured in the Prize wheel tab).
+- Write "reply" concisely (1-2 sentences) in the SAME language the moderator used (Vietnamese if Vietnamese, English if English). Mention what you created or changed.
+- Write ALL game content ("title", "prompt", "choices", "answerWord") strictly in clear English. Keep "title" concise (<=80 chars).
+- Return ONLY valid JSON matching the schema.
+""");
+        if (!existingContext.isEmpty()) {
+            sys.append(
+                            "\nCurrent active draft (if the moderator asks to modify, add, remove,"
+                                + " adjust difficulty/coins, or rewrite specific items, keep"
+                                + " unchanged items intact and return the complete updated"
+                                + " questions list; if they ask for a completely new topic or"
+                                + " switch gameType, generate a fresh game):\n")
+                    .append(existingContext);
+        }
+
+        String response =
+                completeConversation(
+                        settings(), sys.toString(), contents.build(), true, chatGameSchema());
+        JsonObject parsed = parse(response);
+        String action = str(parsed, "action").strip().toLowerCase(Locale.ROOT);
+        String reply = str(parsed, "reply").strip();
+        if (reply.isEmpty())
+            reply =
+                    "clarify".equals(action)
+                            ? "Tell me the topic, game type (Millionaire or Crossword), and number of questions you want."
+                            : "Draft ready for your review.";
+        if (reply.length() > 800) reply = reply.substring(0, 800).strip();
+
+        var rawQuestions = parsed.get("questions");
+        if ("clarify".equals(action)
+                || !(rawQuestions instanceof JsonArray qArr)
+                || qArr.isEmpty()) {
+            return json("action", "clarify", "reply", reply);
+        }
+
+        String kind = str(parsed, "gameType").strip().toUpperCase(Locale.ROOT);
+        boolean quiz = !"CROSSWORD".equals(kind);
+        int cap = 10;
+        if (parsed.get("maxRewardCoins") instanceof JsonNumber n) cap = n.intValue();
+        cap = Math.max(0, Math.min(10, cap));
+
+        String title = str(parsed, "title").strip();
+        if (title.isEmpty()) title = lastUserText;
+        if (title.length() > 100) title = title.substring(0, 100).strip();
+        if (title.isEmpty()) title = quiz ? "Millionaire Quiz" : "Crossword Puzzle";
+
+        JsonArray normalized;
+        if (quiz) {
+            normalized = normalizeQuizQuestions(qArr);
+        } else {
+            var cleanWords = normalizeCrosswordInput(qArr);
+            if (cleanWords.isEmpty()) {
+                return json(
+                        "action",
+                        "clarify",
+                        "reply",
+                        "I could not build valid English A-Z crossword answers for that request. Please try another topic or ask for Millionaire.");
+            }
+            normalized = layoutCrossword(cleanWords);
+        }
+        if (normalized.isEmpty()) {
+            return json(
+                    "action",
+                    "clarify",
+                    "reply",
+                    "I could not produce valid questions from that prompt. Please specify a topic and try again.");
+        }
+
+        String targetKind = quiz ? "MILLIONAIRE" : "CROSSWORD";
+        boolean canUpdate = existingDraftId > 0 && targetKind.equals(existingKind);
+        JsonObject draftResult;
+        if (canUpdate) {
+            var upd =
+                    json(
+                            "previewId",
+                            previewId,
+                            "gameType",
+                            quiz ? "0" : "1",
+                            "title",
+                            title,
+                            "maxRewardCoins",
+                            cap,
+                            "questions",
+                            normalized);
+            draftResult = ManualGame.updateDraft(new Db(d.connection, upd, d.uid, d.role));
+        } else {
+            var create =
+                    json(
+                            "gameType",
+                            quiz ? "0" : "1",
+                            "title",
+                            title,
+                            "maxRewardCoins",
+                            cap,
+                            "questions",
+                            normalized);
+            draftResult = ManualGame.manual(new Db(d.connection, create, d.uid, d.role));
+        }
+
+        return json(
+                "action",
+                "draft",
+                "reply",
+                reply,
+                "updated",
+                canUpdate,
+                "draft",
+                draftResult);
     }
 }
