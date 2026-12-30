@@ -27,6 +27,30 @@ actions.attendance = async (_, b) => {
     b.disabled = false;
   }
 };
+function vnDateLabel(iso) {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms - 60000 + 7 * 3600000);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+function offerWindow(o) {
+  const redeemBy = o.expiresAt ? 'Redeem by ' + vnDateLabel(o.expiresAt) : '';
+  const useBy =
+    Number.isInteger(o.usageDays) && o.usageDays > 0
+      ? `Use within ${o.usageDays} ${o.usageDays === 1 ? 'day' : 'days'} after redemption`
+      : o.useDate
+        ? 'Use by ' +
+          new Date(o.useDate + 'T00:00:00Z').toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+            timeZone: 'UTC',
+          })
+        : o.expiresAt
+          ? 'Use by ' + vnDateLabel(o.expiresAt)
+          : '';
+  return [redeemBy, useBy].filter(Boolean).join(' · ');
+}
 function renderRewards(root, r) {
   if (!root?.isConnected) return;
   if (!units(r?.balance) || !Array.isArray(r?.offers) || !Array.isArray(r?.vouchers)) throw new Error();
@@ -39,7 +63,7 @@ function renderRewards(root, r) {
      .map(
        (o, i) => `<article class="redeem-card">
  <small>${icon('ticket', 18)} ${o.type === 'HOST_FEE' ? 'For organizers' : o.type === 'TICKET' ? 'For attendees' : 'Voucher'}</small>
- <h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p>
+ <h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p>${offerWindow(o) ? `<small>${esc(offerWindow(o))}</small>` : ''}
  <div><strong>${o.cost} coins</strong>${o.stock === 0 ? 'Out of stock' : o.cost > r.balance ? `<a href="#/member/games">Earn ${o.cost - r.balance} more</a>` : btn('Redeem', 'redeemOffer', i, 'primary')}</div></article>`,
      )
      .join('') ||
@@ -54,7 +78,7 @@ function renderRewards(root, r) {
   const tone = (s) => (s === 'UNUSED' ? 'ok' : s === 'ON_HOLD' ? 'warn' : 'neutral');
   const show = () => {
     list.innerHTML = table(
-      ['Code', 'Offer', 'Status'],
+      ['Code', 'Offer', 'Use by', 'Status'],
       r.vouchers
         .filter(
           (v) =>
@@ -64,6 +88,7 @@ function renderRewards(root, r) {
         .map((v) => [
           esc(v.code),
           esc(v.name),
+          esc(vnDateLabel(v.expiresAt) || '—'),
           `<span class="status-badge" data-tone="${tone(v.status)}">${esc(v.status).replaceAll('_', ' ')}</span>`,
         ]),
     );
@@ -91,9 +116,10 @@ export async function mountRewards(force = false) {
 }
 actions.reloadRewards = () => mountRewards(true);
 function redeem(o, balance) {
+  const win = offerWindow(o);
   const d = modal(
     'Redeem offer',
-    `<h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p><p>${o.cost} coins · Remaining balance ${balance - o.cost} coins</p>${btn('Confirm redemption', 'confirmRedeem', '', 'primary')}<p class="feedback" role="status"></p>`,
+    `<h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p>${win ? `<p><small>${esc(win)}</small></p>` : ''}<p>${o.cost} coins · Remaining balance ${balance - o.cost} coins</p>${btn('Confirm redemption', 'confirmRedeem', '', 'primary')}<p class="feedback" role="status"></p>`,
   );
   const b = $('[data-do=confirmRedeem]', d);
   b.onclick = async () => {
@@ -128,7 +154,11 @@ actions.startGame = async (i, button) => {
     body = $('.body', d);
   try {
     const game = ['WHEEL', 'TRIVIA', 'CROSSWORD'][i];
-    const round = await request('games.start', { game });
+    const selectedId = $('[name=gameId]', d)?.value;
+    const round = await request(
+      'games.start',
+      selectedId ? { game, gameId: Number(selectedId) } : { game },
+    );
     if (!d.open) return;
     if (round?.status === 'UNPUBLISHED') {
       body.textContent = 'No published game is available yet.';

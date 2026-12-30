@@ -137,10 +137,15 @@ OUTPUT INSERTED.GameID id VALUES(?,?,?,?,?,?,0)
                         : d.id("gameId");
         var draft =
                 d.one(
-                        "SELECT GameID id,GameType kind FROM MiniGameConfigs WITH(UPDLOCK,HOLDLOCK)"
-                                + " WHERE GameID=? AND IsActive=0",
+                        """
+SELECT GameID id,GameType kind FROM MiniGameConfigs WITH(UPDLOCK,HOLDLOCK)
+WHERE GameID=? AND IsActive=0
+AND NOT EXISTS(SELECT 1 FROM CoinLedger WHERE GameID=MiniGameConfigs.GameID)
+AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND TargetID=MiniGameConfigs.GameID AND ActionType='PUBLISH')
+""",
                         id);
-        if (draft.isEmpty()) throw new Unavailable("Draft not found or already published.");
+        if (draft.isEmpty())
+            throw new Unavailable("Draft not found or locked after publication.");
         String kind = draft.getString("kind");
         boolean quiz = "MILLIONAIRE".equals(kind);
         check(quiz || "CROSSWORD".equals(kind));

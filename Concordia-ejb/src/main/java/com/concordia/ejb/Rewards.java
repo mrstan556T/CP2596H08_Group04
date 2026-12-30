@@ -87,12 +87,23 @@ FROM Achievements a WHERE a.IsActive=1
                         "SELECT GameType kind FROM MiniGameConfigs WITH(UPDLOCK,HOLDLOCK) WHERE"
                                 + " GameID=? AND IsActive=0",
                         id);
-        d.update(
-                "UPDATE MiniGameConfigs SET IsActive=0 WHERE GameType=? AND EventID IS NULL AND"
-                        + " IsActive=1",
-                game.getString("kind"));
+        check(!game.isEmpty());
+        if ("LUCKY_WHEEL".equals(game.getString("kind")))
+            d.update(
+                    "UPDATE MiniGameConfigs SET IsActive=0 WHERE GameType='LUCKY_WHEEL' AND"
+                            + " EventID IS NULL AND IsActive=1");
         check(d.update("UPDATE MiniGameConfigs SET IsActive=1 WHERE GameID=?", id) == 1);
         d.audit("PUBLISH", "MiniGameConfigs", id);
+    }
+
+    static void deactivate(Db d, int id) throws Exception {
+        check(
+                d.update(
+                                "UPDATE MiniGameConfigs SET IsActive=0 WHERE GameID=? AND"
+                                        + " IsActive=1",
+                                id)
+                        == 1);
+        d.audit("DEACTIVATE", "MiniGameConfigs", id);
     }
 
     static JsonValue configure(Db d, String op) throws Exception {
@@ -142,8 +153,15 @@ VALUES(?,?,?,?,?,?,?,?,?,0,?)
                         new int[] {1, 2, 3, 5}[tier]);
                 return status("SAVED");
             case "offers.create":
-                var expires =
-                        LocalDate.parse(d.s("expiryDate")).plusDays(1).atStartOfDay().minusHours(7);
+                var redeemUntilDay = LocalDate.parse(d.s("expiryDate"));
+                var expires = redeemUntilDay.plusDays(1).atStartOfDay().minusHours(7);
+                var validFromUtc = now();
+                if (!d.s("validFrom").isEmpty()) {
+                    var startDay = LocalDate.parse(d.s("validFrom"));
+                    if (startDay.isAfter(LocalDate.now(VN)))
+                        validFromUtc = startDay.atStartOfDay().minusHours(7);
+                    check(!startDay.isAfter(redeemUntilDay));
+                }
                 var discount = new BigDecimal(d.s("discountValue"));
                 check(d.id("perUserLimit") <= d.id("stockQuantity") && expires.isAfter(now()));
                 boolean host = "1".equals(d.s("voucherType"));
@@ -153,22 +171,47 @@ VALUES(?,?,?,?,?,?,?,?,?,0,?)
                                 && discount.scale() <= 2
                                 && (!host || discount.compareTo(BigDecimal.valueOf(100)) <= 0));
                 check(new BigDecimal(d.s("budget")).compareTo(discount) >= 0);
-                d.update(
-                        """
+                String usageMode = d.s("usageMode");
+                String usageMeta = null;
+                if ("1".equals(usageMode)) {
+                    int days = d.id("usageValidDays");
+                    check(days >= 1 && days <= 365);
+                    usageMeta = json("usageDays", days).toString();
+                } else if (!d.s("usageExpiryDate").isEmpty()) {
+                    var useUntilDay = LocalDate.parse(d.s("usageExpiryDate"));
+                    check(!useUntilDay.isBefore(redeemUntilDay));
+                    var useExpires = useUntilDay.plusDays(1).atStartOfDay().minusHours(7);
+                    usageMeta =
+                            json("useExpiresAt", useExpires.toString(), "useDate", useUntilDay.toString())
+                                    .toString();
+                }
+                int offerId =
+                        d.one(
+                                        """
 INSERT RewardItems(CreatedBy,Name,VoucherType,DiscountValue,MinOrderValue,CoinCost,StockQuantity,IsActive,ExpiresAt,MaxDiscount,Budget,PerUserLimit,ValidFrom)
-VALUES(?,?,?,?,?,?,?,0,?,?,?,?,GETUTCDATE())
+OUTPUT INSERTED.RewardItemID id
+VALUES(?,?,?,?,?,?,?,0,?,?,?,?,?)
 """,
-                        d.uid,
-                        d.required("name", 120),
-                        host ? "COMMISSION_DISCOUNT" : "TICKET_DISCOUNT",
-                        discount,
-                        new BigDecimal(d.s("minOrderValue")),
-                        d.id("coinCost"),
-                        d.id("stockQuantity"),
-                        expires,
-                        discount,
-                        new BigDecimal(d.s("budget")),
-                        d.id("perUserLimit"));
+                                        d.uid,
+                                        d.required("name", 120),
+                                        host ? "COMMISSION_DISCOUNT" : "TICKET_DISCOUNT",
+                                        discount,
+                                        new BigDecimal(d.s("minOrderValue")),
+                                        d.id("coinCost"),
+                                        d.id("stockQuantity"),
+                                        expires,
+                                        discount,
+                                        new BigDecimal(d.s("budget")),
+                                        d.id("perUserLimit"),
+                                        validFromUtc)
+                                .getInt("id");
+                if (usageMeta != null)
+                    d.update(
+                            "INSERT AuditLogs(ActorID,ActionType,TargetEntity,TargetID,Details)"
+                                    + " VALUES(NULLIF(?,0),'OFFER_TERMS','RewardItems',?,?)",
+                            d.uid,
+                            offerId,
+                            usageMeta);
                 return status("CREATED");
             default:
                 throw new IllegalArgumentException();
@@ -286,14 +329,25 @@ VALUES(?,?,?,?,?,?,?,0,?,?,?,?,GETUTCDATE())
                     d.rows(
                             "SELECT DISTINCT GameType kind FROM MiniGameConfigs WHERE IsActive=1"
                                     + " AND EventID IS NULL"),
+                    "activeGames",
+                    d.rows(
+                            """
+SELECT GameID id,GameType kind,COALESCE(NULLIF(PromptIdea,''),Title) topic,MaxRewardCoins cap
+FROM MiniGameConfigs WHERE IsActive=1 AND EventID IS NULL ORDER BY GameID DESC
+"""),
                     "offers",
                     d.rows(
                             """
-SELECT RewardItemID id,Name name,CoinCost cost,StockQuantity stock,ExpiresAt expiresAt,RewardItemID version,
-IIF(VoucherType='TICKET_DISCOUNT','TICKET','HOST_FEE') type,
-CONCAT(DiscountValue,IIF(VoucherType='TICKET_DISCOUNT',' USD off',' points off'),', minimum USD ',MinOrderValue) terms
-FROM RewardItems r WHERE IsActive=1 AND ValidFrom<=GETUTCDATE() AND ExpiresAt>GETUTCDATE()
-AND Budget>=MaxDiscount AND (SELECT COUNT(*) FROM UserVouchers WHERE UserID=? AND RewardItemID=r.RewardItemID)<PerUserLimit
+SELECT r.RewardItemID id,r.Name name,r.CoinCost cost,r.StockQuantity stock,r.ValidFrom validFrom,
+r.ExpiresAt expiresAt,r.RewardItemID version,
+JSON_VALUE(CASE WHEN ISJSON(u.Details)=1 THEN u.Details END,'$.useDate') useDate,
+TRY_CAST(JSON_VALUE(CASE WHEN ISJSON(u.Details)=1 THEN u.Details END,'$.usageDays') AS int) usageDays,
+IIF(r.VoucherType='TICKET_DISCOUNT','TICKET','HOST_FEE') type,
+CONCAT(r.DiscountValue,IIF(r.VoucherType='TICKET_DISCOUNT',' USD off',' points off'),', minimum USD ',r.MinOrderValue) terms
+FROM RewardItems r
+OUTER APPLY(SELECT TOP 1 Details FROM AuditLogs WHERE TargetEntity='RewardItems' AND TargetID=r.RewardItemID AND ActionType='OFFER_TERMS' ORDER BY LogID DESC) u
+WHERE r.IsActive=1 AND r.ValidFrom<=GETUTCDATE() AND r.ExpiresAt>GETUTCDATE()
+AND r.Budget>=r.MaxDiscount AND (SELECT COUNT(*) FROM UserVouchers WHERE UserID=? AND RewardItemID=r.RewardItemID)<r.PerUserLimit
 """,
                             d.uid),
                     "vouchers",
@@ -337,15 +391,32 @@ AND StockQuantity>0 AND CoinCost=? AND Budget>=MaxDiscount AND
                             cost,
                             d.uid);
             if (changed == 0) return status("OUT_OF_STOCK");
+            LocalDateTime customExpiry = null;
+            var metaRow =
+                    d.one(
+                            "SELECT TOP 1 Details details FROM AuditLogs WHERE"
+                                + " TargetEntity='RewardItems' AND TargetID=? AND"
+                                + " ActionType='OFFER_TERMS' ORDER BY LogID DESC",
+                            offer);
+            if (!metaRow.isEmpty() && !str(metaRow, "details").isEmpty()) {
+                var meta = parse(metaRow.getString("details"));
+                if (meta.containsKey("usageDays")) {
+                    int days = meta.getInt("usageDays");
+                    if (days >= 1 && days <= 365) customExpiry = now().plusDays(days);
+                } else if (meta.containsKey("useExpiresAt")) {
+                    customExpiry = LocalDateTime.parse(meta.getString("useExpiresAt"));
+                }
+            }
             String code = UUID.randomUUID().toString();
             int id =
                     d.one(
                                     """
 INSERT UserVouchers(UserID,RewardItemID,VoucherCode,ExpiresAt,ValueAtIssue,AllocatedUSD)
-OUTPUT INSERTED.UserVoucherID id SELECT ?,RewardItemID,?,ExpiresAt,DiscountValue,MaxDiscount FROM RewardItems WHERE RewardItemID=?
+OUTPUT INSERTED.UserVoucherID id SELECT ?,RewardItemID,?,COALESCE(?,ExpiresAt),DiscountValue,MaxDiscount FROM RewardItems WHERE RewardItemID=?
 """,
                                     d.uid,
                                     code,
+                                    customExpiry,
                                     offer)
                             .getInt("id");
             post(d, day, "VOUCHER_REDEEM", key, -cost, null, id, null);
@@ -354,19 +425,32 @@ OUTPUT INSERTED.UserVoucherID id SELECT ?,RewardItemID,?,ExpiresAt,DiscountValue
         boolean start = op.equals("games.start");
         check(start || op.equals("games.finish"));
         int id = start ? 0 : Tokens.read(d, "game", d.s("roundId")).getInt("id");
+        String requestedKind =
+                start
+                        ? switch (d.s("game")) {
+                            case "WHEEL" -> GAMES[0];
+                            case "TRIVIA" -> GAMES[1];
+                            case "CROSSWORD" -> GAMES[2];
+                            default -> throw new IllegalArgumentException();
+                        }
+                        : "";
+        int selectedId = start && !d.s("gameId").isEmpty() ? d.id("gameId") : 0;
         var row =
                 start
-                        ? d.one(
-                                "SELECT TOP 1 GameID id,GameType kind,ContentJson"
-                                        + " content,MaxRewardCoins cap FROM MiniGameConfigs WHERE"
-                                        + " GameType=? AND IsActive=1 AND EventID IS NULL ORDER BY"
-                                        + " GameID DESC",
-                                switch (d.s("game")) {
-                                    case "WHEEL" -> GAMES[0];
-                                    case "TRIVIA" -> GAMES[1];
-                                    case "CROSSWORD" -> GAMES[2];
-                                    default -> throw new IllegalArgumentException();
-                                })
+                        ? selectedId > 0
+                                ? d.one(
+                                        "SELECT GameID id,GameType kind,ContentJson"
+                                            + " content,MaxRewardCoins cap FROM MiniGameConfigs"
+                                            + " WHERE GameID=? AND GameType=? AND IsActive=1 AND"
+                                            + " EventID IS NULL",
+                                        selectedId,
+                                        requestedKind)
+                                : d.one(
+                                        "SELECT TOP 1 GameID id,GameType kind,ContentJson"
+                                            + " content,MaxRewardCoins cap FROM MiniGameConfigs"
+                                            + " WHERE GameType=? AND IsActive=1 AND EventID IS"
+                                            + " NULL ORDER BY GameID DESC",
+                                        requestedKind)
                         : d.one(
                                 "SELECT GameID id,GameType kind,ContentJson content,MaxRewardCoins"
                                         + " cap FROM MiniGameConfigs WHERE GameID=? AND IsActive=1",

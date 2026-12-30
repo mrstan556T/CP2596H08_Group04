@@ -1,6 +1,6 @@
 import { records, mountRecords } from './records.js';
 import { request } from './gateway.js';
-import { peekRewards } from './home-sections.js';
+import { getCachedRewards, peekRewards } from './home-sections.js';
 
 import { signedIn } from './auth.js';
 import {
@@ -61,15 +61,50 @@ export function games() {
  <div class="arc-shelf">${modes.map((mode, i) => btn(illustration(i) + `<span class="arc-caption"><strong>${mode}</strong><small>${['Spin for coins', 'Test your knowledge', 'Solve the clues'][i]}</small>${icon('arrow-right', 18)}</span>`, 'showGame', i)).join('')}</div>
  <details><summary>How rewards work</summary><p>Each game counts once on the day you finish, even if you score zero. Your highest eligible attendance tier adds a bonus to your first qualifying game of the day. Coins cannot be exchanged for cash.</p><a href="#/member/achievements">View milestones</a></details></section>`;
 }
-actions.showGame = (i, button) => {
+function topicPickerHtml(i, inv) {
+  if (i === 0) return '';
+  const kind = ['LUCKY_WHEEL', 'MILLIONAIRE', 'CROSSWORD'][i];
+  const list = Array.isArray(inv?.activeGames)
+    ? inv.activeGames.filter((g) => g.kind === kind)
+    : null;
+  if (list === null) return '<div data-topic-picker><small>Loading topics…</small></div>';
+  if (!list.length)
+    return '<div data-topic-picker><p class="feedback">No published topic is available yet.</p></div>';
+  if (list.length === 1)
+    return `<div data-topic-picker><p><strong>Topic:</strong> ${esc(list[0].topic)}</p><input type="hidden" name="gameId" value="${esc(list[0].id)}"></div>`;
+  return `<div data-topic-picker><label>Choose a topic<select name="gameId">${list
+    .map(
+      (g) =>
+        `<option value="${esc(g.id)}">${esc(g.topic)} (up to ${esc(g.cap)} coins)</option>`,
+    )
+    .join('')}</select></label></div>`;
+}
+actions.showGame = async (i, button) => {
+  const index = Number(i);
   const practice = button.dataset.practice === 'true';
-  modal(
-    modes[i],
-    illustration(i) +
-      `<p>${rules[i]}</p><small>${practice ? 'Practice only. Come back tomorrow to earn more.' : 'Only your first completed round today earns coins.'}</small>` +
-      btn(practice ? 'Practice' : 'Start game', 'startGame', i, 'primary'),
+  const cached = peekRewards();
+  const d = modal(
+    modes[index],
+    illustration(index) +
+      `<p>${rules[index]}</p>${topicPickerHtml(index, cached)}<small>${practice ? 'Practice only. Come back tomorrow to earn more.' : 'Only your first completed round of this game type today earns coins.'}</small>` +
+      btn(practice ? 'Practice' : 'Start game', 'startGame', index, 'primary'),
     'game-dialog',
   );
+  const syncTopics = (inv) => {
+    if (!d.open || index === 0) return;
+    const slot = $('[data-topic-picker]', d);
+    if (!slot) return;
+    slot.outerHTML = topicPickerHtml(index, inv);
+    const kind = ['LUCKY_WHEEL', 'MILLIONAIRE', 'CROSSWORD'][index];
+    const hasAny = Array.isArray(inv?.activeGames) && inv.activeGames.some((g) => g.kind === kind);
+    const startBtn = $('[data-do=startGame]', d);
+    if (startBtn && Array.isArray(inv?.activeGames)) startBtn.disabled = !hasAny;
+    assignIds(d);
+  };
+  if (cached) syncTopics(cached);
+  try {
+    syncTopics(await getCachedRewards(!cached));
+  } catch {}
 };
 const palette = ['#4e46ca', '#24a79a', '#ae4293', '#eb864b'];
 function slice(index) {

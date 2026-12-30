@@ -110,8 +110,9 @@ export const inventory = () =>
         ),
       ),
   );
-actions.template = () =>
-  modal(
+actions.template = () => {
+  const todayVn = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  return modal(
     'Create offer',
     form(
       'voucher',
@@ -119,11 +120,23 @@ actions.template = () =>
         `<div class="form-grid-2">${select('Voucher type', 'voucherType', ['Ticket discount', 'Organizer fee discount'])}${field('Discount (USD)', 'discountValue', '', 'number', 'required min="0.01" step="0.01"')}</div>` +
         `<div class="form-grid-2">${field('Minimum order (USD)', 'minOrderValue', '', 'number', 'required min="0" step="0.01"')}${num('Coin price', 'coinCost', 1)}</div>` +
         `<div class="form-grid-2">${num('Quantity', 'stockQuantity', 1)}${num('Limit per member', 'perUserLimit', 1)}</div>` +
-        `<div class="form-grid-2">${field('Expiration date', 'expiryDate', '', 'date')}${field('Campaign budget (USD)', 'budget', '', 'number', 'required min="0.01" step="0.01"')}</div>` +
+        `<div class="form-grid-2">${field('Redeem from', 'validFrom', todayVn, 'date', `required min="${todayVn}"`)}${field('Redeem until', 'expiryDate', '', 'date', `required min="${todayVn}"`)}</div>` +
+        `<div class="form-grid-2">${select('Usage expiry', 'usageMode', ['Fixed date', 'Days after redemption'])}<div data-usage-input>${field('Use until', 'usageExpiryDate', '', 'date', `required min="${todayVn}"`)}</div></div>` +
+        `${field('Campaign budget (USD)', 'budget', '', 'number', 'required min="0.01" step="0.01"')}` +
         '<p>Save a draft, then review and publish. Published terms are locked.</p>',
       'Save draft',
     ),
   );
+};
+changes.usageMode = (b) => {
+  const slot = $('[data-usage-input]', b.form);
+  if (!slot) return;
+  const todayVn = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
+  const minUse = b.form.elements.expiryDate?.value || todayVn;
+  slot.innerHTML = +b.value
+    ? field('Valid for (days after redemption)', 'usageValidDays', '14', 'number', 'required min="1" max="365"')
+    : field('Use until', 'usageExpiryDate', '', 'date', `required min="${minUse}"`);
+};
 changes.voucherType = (b) => {
   const input = b.form.elements.discountValue;
   input.parentNode.firstChild.textContent = +b.value

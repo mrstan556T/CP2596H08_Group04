@@ -326,6 +326,18 @@ document.addEventListener(
       fields.expiryDate.value < new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10)
     )
       fields.expiryDate.setCustomValidity('Choose today or a later date.');
+    if (
+      fields.validFrom?.value &&
+      fields.expiryDate?.value &&
+      fields.expiryDate.value < fields.validFrom.value
+    )
+      fields.expiryDate.setCustomValidity('Redeem until must be on or after Redeem from.');
+    if (
+      fields.usageExpiryDate?.value &&
+      fields.expiryDate?.value &&
+      fields.usageExpiryDate.value < fields.expiryDate.value
+    )
+      fields.usageExpiryDate.setCustomValidity('Use until must be on or after Redeem until.');
     if (!f.reportValidity()) {
       e.preventDefault();
       e.stopImmediatePropagation();

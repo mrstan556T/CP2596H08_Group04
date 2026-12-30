@@ -122,7 +122,8 @@ ORDER BY a.LogID DESC
 SELECT GameID id,GameType c0,COALESCE(NULLIF(PromptIdea,''),Title) c1,MaxRewardCoins c2,IIF(IsActive=1,'Published','Inactive') c3,
 GameType kind,COALESCE(NULLIF(PromptIdea,''),Title) topic,MaxRewardCoins cap,
 IIF(IsActive=1,'ACTIVE','DRAFT') status,CONVERT(bit,ISJSON(ContentJson)) validated,
-IIF(IsActive=0,'PUBLISH','') choices,ContentJson details
+CONVERT(bit,IIF(IsActive=0 AND NOT EXISTS(SELECT 1 FROM CoinLedger WHERE GameID=MiniGameConfigs.GameID) AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND TargetID=MiniGameConfigs.GameID AND ActionType='PUBLISH'),1,0)) editable,
+IIF(IsActive=1,'DEACTIVATE','PUBLISH') choices,ContentJson details
 FROM MiniGameConfigs ORDER BY GameID DESC
 """));
             case "offers" ->
@@ -131,9 +132,18 @@ FROM MiniGameConfigs ORDER BY GameID DESC
                             "Name|Cost|Stock|Budget|Status",
                             d.rows(
                                     """
-SELECT RewardItemID id,Name c0,CoinCost c1,StockQuantity c2,Budget c3,IIF(IsActive=1,'Published','Inactive') c4,
-IIF(IsActive=1,'ACTIVE','DRAFT') status,StockQuantity stock,Budget budget,ExpiresAt expiresAt,
-IIF(IsActive=1,'ARCHIVE','PUBLISH') choices,CONCAT(VoucherType,' ',DiscountValue) details FROM RewardItems
+SELECT r.RewardItemID id,r.Name c0,r.CoinCost c1,r.StockQuantity c2,r.Budget c3,IIF(r.IsActive=1,'Published','Inactive') c4,
+IIF(r.IsActive=1,'ACTIVE','DRAFT') status,r.StockQuantity stock,r.Budget budget,r.ExpiresAt expiresAt,
+IIF(r.IsActive=1,'ARCHIVE','PUBLISH') choices,
+CONCAT(r.VoucherType,' ',r.DiscountValue,' · Redeem ',CONVERT(varchar(10),DATEADD(hour,7,r.ValidFrom),120),' to ',CONVERT(varchar(10),DATEADD(minute,-1,DATEADD(hour,7,r.ExpiresAt)),120),
+ CASE
+  WHEN ISJSON(u.Details)=1 AND JSON_VALUE(u.Details,'$.usageDays') IS NOT NULL THEN CONCAT(' · Use within ',JSON_VALUE(u.Details,'$.usageDays'),' days after redemption')
+  WHEN ISJSON(u.Details)=1 AND JSON_VALUE(u.Details,'$.useDate') IS NOT NULL THEN CONCAT(' · Use until ',JSON_VALUE(u.Details,'$.useDate'))
+  ELSE CONCAT(' · Use until ',CONVERT(varchar(10),DATEADD(minute,-1,DATEADD(hour,7,r.ExpiresAt)),120))
+ END) details
+FROM RewardItems r
+OUTER APPLY(SELECT TOP 1 Details FROM AuditLogs WHERE TargetEntity='RewardItems' AND TargetID=r.RewardItemID AND ActionType='OFFER_TERMS' ORDER BY LogID DESC) u
+ORDER BY r.RewardItemID DESC
 """));
             case "milestones" ->
                     table(
@@ -323,6 +333,10 @@ AND (ModeratedBy=? OR ModeratedBy IS NULL) AND Lifecycle IN ('UPCOMING','ONGOING
                                 == 1);
                 break;
             case "games":
+                if (action.equals("DEACTIVATE")) {
+                    Rewards.deactivate(d, id);
+                    break;
+                }
                 var gameDraft =
                         d.one(
                                 "SELECT GameID id,GameType kind,ContentJson content,MaxRewardCoins"

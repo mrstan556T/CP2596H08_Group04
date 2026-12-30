@@ -852,6 +852,63 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
                 "reason",
                 "check");
         run(m, "rewards.redeem", "offerId", 1, "expectedCost", 2, "requestId", UUID.randomUUID());
+        run(
+                mod,
+                "offers.create",
+                "name",
+                "Split window voucher",
+                "stockQuantity",
+                10,
+                "perUserLimit",
+                1,
+                "validFrom",
+                LocalDate.now(VN).toString(),
+                "expiryDate",
+                "2035-06-10",
+                "usageMode",
+                "0",
+                "usageExpiryDate",
+                "2035-06-30",
+                "discountValue",
+                2,
+                "coinCost",
+                1,
+                "minOrderValue",
+                0,
+                "budget",
+                40,
+                "voucherType",
+                0);
+        int splitOfferId =
+                seed.one("SELECT MAX(RewardItemID) id FROM RewardItems").getInt("id");
+        run(
+                mod,
+                "records.decide",
+                "view",
+                "offers",
+                "id",
+                splitOfferId,
+                "decision",
+                "PUBLISH",
+                "reason",
+                "check split expiry");
+        var splitRedeem =
+                run(
+                                m,
+                                "rewards.redeem",
+                                "offerId",
+                                splitOfferId,
+                                "expectedCost",
+                                1,
+                                "requestId",
+                                UUID.randomUUID())
+                        .asJsonObject();
+        check("REDEEMED".equals(splitRedeem.getString("status")));
+        var splitVoucher =
+                seed.one(
+                        "SELECT CONVERT(varchar(10),DATEADD(minute,-1,DATEADD(hour,7,ExpiresAt)),120) useDay FROM UserVouchers WHERE VoucherCode=?",
+                        splitRedeem.getString("code"));
+        check("2035-06-30".equals(splitVoucher.getString("useDay")));
         run(m, "rewards.inventory");
         run(m, "rewards.progress");
         run(m, "support.targets", "type", "REFUND");
@@ -956,7 +1013,39 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
                 editedQuestions,
                 "maxRewardCoins",
                 3);
-        var round = run(m, "games.start", "game", "TRIVIA").asJsonObject();
+        var secondQuiz =
+                run(
+                                mod,
+                                "games.manual",
+                                "title",
+                                "Quiz Topic 2",
+                                "gameType",
+                                "0",
+                                "questions",
+                                questions,
+                                "maxRewardCoins",
+                                4)
+                        .asJsonObject();
+        run(
+                mod,
+                "records.decide",
+                "view",
+                "games",
+                "id",
+                secondQuiz.getInt("id"),
+                "decision",
+                "PUBLISH",
+                "reason",
+                "Publish alongside topic 1");
+        var inv = run(m, "rewards.inventory").asJsonObject().getJsonArray("activeGames");
+        long activeTrivias =
+                inv.getValuesAs(JsonObject.class).stream()
+                        .filter(g -> "MILLIONAIRE".equals(g.getString("kind")))
+                        .count();
+        check(activeTrivias == 2);
+        var round =
+                run(m, "games.start", "game", "TRIVIA", "gameId", updatedManual.getInt("id"))
+                        .asJsonObject();
         check(!round.getJsonArray("questions").getJsonObject(0).containsKey("correct"));
         check(
                 run(
@@ -969,6 +1058,42 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
                                 .asJsonObject()
                                 .getInt("coins")
                         == 3);
+        check(
+                "LIMIT_REACHED"
+                        .equals(
+                                run(
+                                                m,
+                                                "games.start",
+                                                "game",
+                                                "TRIVIA",
+                                                "gameId",
+                                                secondQuiz.getInt("id"))
+                                        .asJsonObject()
+                                        .getString("status")));
+        run(
+                mod,
+                "records.decide",
+                "view",
+                "games",
+                "id",
+                secondQuiz.getInt("id"),
+                "decision",
+                "DEACTIVATE",
+                "reason",
+                "Retire topic 2");
+        denied(
+                mod,
+                "games.updateDraft",
+                "gameId",
+                secondQuiz.getInt("id"),
+                "gameType",
+                "0",
+                "title",
+                "Locked after deactivate",
+                "questions",
+                questions,
+                "maxRewardCoins",
+                4);
         denied(mod, "records.list", "view", "refunds");
         denied(m, "categories.save", "name", "Denied");
         System.out.println("CHECK role boundaries, manual game and UC-12 refusal rules");
