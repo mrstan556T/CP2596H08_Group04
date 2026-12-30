@@ -1,6 +1,7 @@
-import { $, $$, actions, forms, btn, esc, icon } from './ui.js';
-import { roleHome, isStaff } from './auth.js';
-import { cityEdition, lineup, discovery, mountDiscovery, searchCatalog } from './discover.js';
+import { $, $$, actions, btn, empty, esc, icon } from './ui.js';
+import { isStaff } from './auth.js';
+import { catalogError } from './data.js';
+import { cityEdition, lineup, discovery, mountDiscovery } from './discover.js';
 
 const local = (options) => new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', ...options });
 const day = local({ month: 'short', day: 'numeric' }),
@@ -8,30 +9,61 @@ const day = local({ month: 'short', day: 'numeric' }),
   time = local({ hour: 'numeric', minute: '2-digit' });
 const foot = () => $('#home-footer').innerHTML;
 const cover = (e) => e.bannerUrl ? `src="${esc(e.bannerUrl)}"` : 'hidden';
-function brandHero(hasEvents) {
-  const staff = isStaff();
+function brandHero() {
   const hero = $('#home-hero').content.firstElementChild.cloneNode(true);
-  const capsule = `<form class="hero-capsule" data-form="heroSearch" autocomplete="off">
-    <input type="search" name="q" placeholder="Search events in Can Tho…" aria-label="Search events in Can Tho"/>
-    <button type="submit" class="hero-capsule-btn">${icon('compass', 17)}<span>Explore</span></button>
-  </form>`;
-  $('.cc-start', hero).outerHTML = `<div class="cc-start">${capsule}</div>`;
-  const quick = $('.hero-quick-links', hero);
-  if (quick) {
-    quick.innerHTML = staff
-      ? `<a class="hero-circle-btn" href="#/${roleHome()}" aria-label="Open workspace" title="Workspace">${icon('layout-dashboard', 17)}</a>
-         <a class="hero-circle-btn" href="#/member/discover" aria-label="Discover events" title="Discover">${icon('compass', 17)}</a>`
-      : `<a class="hero-circle-btn" href="#/member/discover" aria-label="Discover events" title="Discover events">${icon('compass', 17)}</a>
-         <a class="hero-circle-btn" href="#/member/games" aria-label="Rewards &amp; mini-games" title="Rewards">${icon('gift', 17)}</a>
-         ${btn(icon('plus', 17), 'creator', '', 'hero-circle-btn', 'aria-label="Create an event" title="Create an event"')}`;
+  if (isStaff()) {
+    hero.removeAttribute('aria-roledescription');
+    $$('.showcase-controls, [hidden], img:not(.is-current), [data-do="creator"]', hero).forEach((el) => el.remove());
   }
   return hero.outerHTML;
 }
-forms.heroSearch = (f) => {
-  const q = String(f.elements.q?.value || '').trim();
-  if (q) searchCatalog(q);
-  else actions.scroll('highlights');
-};
+function mountShowcase() {
+  const hero = $('#hero-top');
+  const steps = $$('.showcase-steps button', hero);
+  if (!steps.length) return;
+  const photos = $$('.showcase-art img', hero);
+  const groups = ['.showcase-context span', 'h1 span', '.showcase-actions'].map((s) => $$(s, hero));
+  let current = 0;
+  function show(index) {
+    const next = (index + steps.length) % steps.length;
+    if (next === current) return;
+    if (groups[2][current].contains(document.activeElement)) steps[next].focus({ preventScroll: true });
+    for (const group of groups) {
+      group[current].hidden = true;
+      group[next].hidden = false;
+    }
+    steps[current].removeAttribute('aria-current');
+    steps[next].setAttribute('aria-current', 'true');
+    photos[current].classList.remove('is-current');
+    photos[next].classList.add('is-current');
+    current = next;
+  }
+  steps.forEach((el, index) => (el.onclick = () => show(index)));
+  const [prev, next] = $$('.showcase-arrows button', hero);
+  prev.onclick = () => show(current - 1);
+  next.onclick = () => show(current + 1);
+  hero.onkeydown = (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    show(current + (event.key === 'ArrowRight' ? 1 : -1));
+    if (steps.includes(event.target)) steps[current].focus({ preventScroll: true });
+  };
+  let start;
+  hero.onpointerdown = (event) => {
+    if (event.pointerType === 'mouse' || !event.isPrimary || event.target.closest('button, a')) return;
+    start = event;
+    hero.setPointerCapture(event.pointerId);
+  };
+  hero.onpointercancel = () => (start = null);
+  hero.onpointerup = (event) => {
+    if (start?.pointerId !== event.pointerId) return;
+    const dx = event.clientX - start.clientX;
+    const dy = event.clientY - start.clientY;
+    start = null;
+    if (Math.abs(dx) > Math.max(44, Math.abs(dy) * 1.4)) show(current + (dx < 0 ? 1 : -1));
+  };
+}
 const locationOf = (e) =>
   e.online || e.format === 'ONLINE'
     ? 'Online'
@@ -41,94 +73,101 @@ const locationOf = (e) =>
 const eventLink = (e) => '#/events/' + encodeURIComponent(e.id);
 function spotlight(lead, items, heading) {
   const when = (e) => date.format(e.start) + (e.dateOnly ? '' : ' · ' + time.format(e.start) + ' GMT+7');
-  return `<section id="highlights" class="spotlight" aria-label="Event highlights">
- <div class="spot-grid">
- <div class="spot-lead">
- <h2>Featured event</h2>
- <article>
- <a href="${eventLink(lead)}" class="playbill">
- <img ${cover(lead)} alt="" decoding="async">
- <span class="spot-tag">${esc(lead.category || 'Event')}</span>
- <div class="spot-copy">
- <time datetime="${esc(lead.startDate)}">${when(lead)}</time>
- <h3>${esc(lead.title)}</h3>
- <span>${esc(locationOf(lead))}</span></div>
- </a>
- ${btn(icon('calendar-plus', 17), 'calendarFile', lead.index, 'poster-save', 'aria-label="Add featured event to calendar" title="Add to calendar"')}
- </article>
- </div>
- ${
-   items.length
-     ? `<div class="spot-side"><div class="spot-side-head"><h2>${heading}</h2>${btn('All events ' + icon('arrow-up-right', 15), 'cityCategory', '', 'plain detail-link city-all')}</div>
- <div class="spot-list">${items
-   .map(
-     (e) => `<a href="${eventLink(e)}">
- <img ${cover(e)} alt="" decoding="async">
- <div><time datetime="${esc(e.startDate)}">${day.format(e.start)}${e.dateOnly ? '' : ' · ' + time.format(e.start)}</time>
- <h3>${esc(e.title)}</h3><span>${esc(locationOf(e))}</span></div>${icon('arrow-up-right', 16)}</a>`,
-   )
-   .join('')}</div></div>`
-     : ''
- }
- </div></section>`;
+  const more = btn('All events ' + icon('chevron-right', 16), 'cityCategory', '', 'home-link');
+  return `<section id="highlights" class="home-picks" aria-label="Event highlights">
+    <div class="home-feature">
+      <div class="home-heading"><h2>Featured event</h2>${items.length ? '' : more}</div>
+      <article>
+        <a href="${eventLink(lead)}" class="feature-cover">
+          <img ${cover(lead)} alt="" decoding="async">
+          <span>${esc(lead.category || 'Event')}</span>
+          <div class="feature-description">
+            <time datetime="${esc(lead.startDate)}">${when(lead)}</time>
+            <h3>${esc(lead.title)}</h3>
+            <p>${esc(locationOf(lead))}</p>
+          </div>
+        </a>
+        ${btn(icon('calendar-plus', 18), 'calendarFile', lead.index, 'feature-save', 'aria-label="Add featured event to calendar" title="Add to calendar"')}
+      </article>
+    </div>
+    ${items.length ? `<div class="home-upcoming">
+      <div class="home-heading"><h2>${heading}</h2>${more}</div>
+      <div class="home-agenda">${items.map((e) => `<a href="${eventLink(e)}">
+        <div class="agenda-cover"><img ${cover(e)} alt="" decoding="async"></div>
+        <div>
+          <time datetime="${esc(e.startDate)}">${day.format(e.start)}${e.dateOnly ? '' : ' · ' + time.format(e.start)}</time>
+          <h3>${esc(e.title)}</h3>
+          <p>${esc(locationOf(e))}</p>
+        </div>${icon('chevron-right', 18)}
+      </a>`).join('')}</div>
+    </div>` : ''}
+  </section>`;
 }
 export function home() {
   const { lead, items, heading } = lineup();
+  const unavailable = catalogError
+    ? empty('Unable to load events', 'Check your connection and try again.', 'cloud-off') + btn('Retry', 'retryCatalog', '', 'outline')
+    : empty('No upcoming events yet', 'New dates will appear here as hosts publish events.', 'calendar-days');
   return (
-    brandHero(!!lead) +
-    (lead ? spotlight(lead, items, heading) : '') +
+    brandHero() +
+    (lead ? spotlight(lead, items, heading) : `<section id="highlights" class="home-empty" role="status">${unavailable}</section>`) +
     edition(lead ? [lead, ...items] : []) +
     foot()
   );
 }
 function edition(picks) {
   const { events, topics } = cityEdition(picks);
-  const staff = roleHome() && !roleHome().startsWith('member/');
-  return `<div class="edition" id="city">
-
- ${
-   topics.length
-     ? `<section class="district">
- <div class="city-head"><h2>Browse by category</h2></div>
- <div class="districts">${topics.map(({ id, name, count, event }) => btn(`<img ${cover(event)} alt=""><span>${count} ${count === 1 ? 'event' : 'events'}</span><strong>${esc(name)} ${icon('arrow-up-right', 18)}</strong>`, 'cityCategory', id, 'district-photo')).join('')}</div></section>`
-     : ''
- }
- ${
-   events.length
-     ? `<section class="night-list">
- <div class="city-head"><h2>More dates to explore</h2>${events.length > 1 ? btn('Pick for me', 'cityShuffle', '', 'city-random') : ''}</div>
- <div class="night-program">
- <div class="night-frame">${events.map((e, i) => `<img alt="" decoding="async" ${cover(e)} class="${i ? '' : 'selected'}" data-photo="${esc(e.photo)}">`).join('')}</div>
- <div class="night-rows">${events
-   .map(
-     (e, i) => `<a href="#/events/${encodeURIComponent(e.id)}" class="${i ? '' : 'selected'}">
- <img alt="" decoding="async" ${cover(e)}><time datetime="${esc(e.startDate)}">${day.format(e.start)}</time><span><strong>${esc(e.title)}</strong><small>${esc(e.place)}</small></span>${icon('arrow-up-right', 16)}</a>`,
-   )
-   .join('')}</div></div></section>`
-     : ''
- }
- ${
-   staff
-     ? ''
-     : `<section class="city-perks" id="member-perks">
- <div class="pass-art" aria-hidden="true"><div class="city-pass"><div><b>Concordia</b><span class="pass-tier-tag">Rewards</span></div><strong>Member<br>rewards</strong><span></span></div></div>
- <div class="perks-copy"><h2>Make every check-in count</h2><p>Earn coins at eligible events and daily mini-games, then redeem them for ticket and host vouchers.</p>
- <div class="reward-actions"><a class="city-pill" href="#/member/games">Play mini-games</a><a class="redeem-link" href="#/member/store">Browse rewards</a></div></div>
- </section>
- <section class="city-host"><div class="city-host-copy"><h2>Bring your crowd together</h2><p>Publish your event, manage named tickets and check guests in by QR code.</p></div>
- ${btn('Create an event', 'creator', '', 'host-start')}</section>`
- }
- </div>`;
+  const categories = topics.map(({ id, name, count, event }) =>
+    btn(
+      `<img ${cover(event)} alt="" loading="lazy">
+       <span>${count} ${count === 1 ? 'event' : 'events'}</span>
+       <strong>${esc(name)} ${icon('arrow-up-right', 20)}</strong>`,
+      'cityCategory', id, 'category-cover',
+    ),
+  );
+  return `<div class="home-edition" id="city">
+    ${topics.length ? `<section>
+      <div class="home-heading"><h2>Browse by category</h2></div>
+      <div class="home-categories">${categories.join('')}</div>
+    </section>` : ''}
+    ${events.length ? `<section>
+      <div class="home-heading"><h2>More dates to explore</h2>
+        ${events.length > 1 ? btn(icon('shuffle', 16) + ' Pick for me', 'cityShuffle', '', 'home-link') : ''}
+      </div>
+      <div class="home-program">
+        <div class="program-art">${events.map((e, i) => `<img alt="" loading="lazy" ${cover(e)} class="${i ? '' : 'selected'}">`).join('')}</div>
+        <div class="program-list">${events.map((e, i) =>
+          `<a href="${eventLink(e)}" class="${i ? '' : 'selected'}">
+            <time datetime="${esc(e.startDate)}">${day.format(e.start)}</time>
+            <span><strong>${esc(e.title)}</strong><small>${esc(e.place)}</small></span>
+            ${icon('chevron-right', 17)}
+          </a>`,
+        ).join('')}</div>
+      </div>
+    </section>` : ''}
+    ${isStaff() ? '' : `<div class="home-invitations">
+      <section id="member-perks">
+        <h2>Member rewards</h2>
+        <p>Earn coins at eligible events and in daily mini-games. Exchange them for ticket and host vouchers.</p>
+        <div><a href="#/member/games">Play mini-games</a><a href="#/member/store">Browse rewards</a></div>
+      </section>
+      <section class="home-host">
+        <h2>Bring your crowd together</h2>
+        <p>Publish your event, manage named tickets and check guests in by QR code.</p>
+        <div>${btn('Create an event', 'creator')}</div>
+      </section>
+    </div>`}
+  </div>`;
 }
 actions.cityShuffle = () => {
-  const rows = $$('.night-rows a');
+  const rows = $$('.program-list a');
   if (rows.length) rows[Math.floor(Math.random() * rows.length)].click();
 };
 function mountEdition() {
-  const rows = $$('.night-rows a'),
-    photos = $$('.night-frame img');
+  const rows = $$('.program-list a');
+  const photos = $$('.program-art img');
   rows.forEach((row, i) => {
-    row.onpointermove = row.onfocus = () => {
+    row.onpointerenter = row.onfocus = () => {
       if (row.classList.contains('selected')) return;
       rows.forEach((el, j) => {
         el.classList.toggle('selected', i === j);
@@ -158,23 +197,8 @@ function showTouchPress(event) {
 document.addEventListener('pointerdown', showTouchPress, { passive: true });
 
 export function mountHome() {
+  mountShowcase();
   mountEdition();
-  setTimeout(() => {
-    $$('#main img[src]').forEach((im) => im.decode?.().catch(() => {}));
-    const hostBg = new Image();
-    hostBg.src = 'resources/assets/2.jpg';
-    hostBg.decode?.().catch(() => {});
-  }, 120);
-  const intro = $('.cc-intro');
-  if (intro && !matchMedia('(prefers-reduced-motion:reduce)').matches) {
-    import('./monogram.js')
-      .then(({ mountMonogram }) => {
-        if (intro.isConnected) mountMonogram(intro);
-      })
-      .catch(() => {
-        /* The static render stays visible. */
-      });
-  }
 }
 export function landing() {
   return `<div class="city-guide">${discovery()}</div>`;

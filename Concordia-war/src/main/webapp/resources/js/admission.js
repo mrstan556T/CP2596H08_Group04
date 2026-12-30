@@ -206,7 +206,7 @@ function ticketsMarkup(rows) {
   lastLoadedRows = Array.isArray(rows) ? rows : [];
   if (!rows.length) {
     return (
-      empty('No passes for this view', 'Switch periods or explore upcoming events in Can Tho.', 'ticket') +
+      empty('No passes for this view', 'Switch periods or explore upcoming live events.', 'ticket') +
       '<div class="center" style="margin-top:14px"><a class="new-event" href="#/member/discover">Explore events</a></div>'
     );
   }
@@ -242,8 +242,24 @@ function ticketsMarkup(rows) {
         </div>
       </article>`;
     })
-    .join('')}</div>`;
+    .join('')}</div><div class="ticket-no-matches" hidden>${empty('No matching passes', 'Try a different event name or venue.', 'search')}</div>`;
 }
+
+function filterPasses() {
+  const root = $('#my-tickets');
+  const message = root?.querySelector('.ticket-no-matches');
+  if (!message) return;
+  const query = $('[name="ticketSearch"]')?.value.trim().toLowerCase() || '';
+  let matches = 0;
+  for (const card of root.querySelectorAll('.pass-card')) {
+    card.hidden = !card.dataset.search.includes(query);
+    if (!card.hidden) matches++;
+  }
+  message.hidden = matches > 0;
+}
+document.addEventListener('input', (e) => {
+  if (e.target.name === 'ticketSearch') filterPasses();
+});
 
 actions.ticketIcs = (idx) => {
   const row = lastLoadedRows[Number(idx)];
@@ -276,6 +292,7 @@ export async function loadTickets(force = false) {
       paint();
     }
     if (!root.isConnected || controller.signal.aborted) return;
+    filterPasses();
     root.onclick = (e) => {
       const button = e.target.closest('[data-ticket]');
       if (!button) return;

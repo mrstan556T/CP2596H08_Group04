@@ -87,11 +87,11 @@ export const profile = () => {
         <div id="profile-identity">${profileIdentityContent(cached)}</div>
         <div id="profile-overview">${profileSummaryContent(cached)}</div>
         <nav class="profile-nav" aria-label="Account sections">
-          <button type="button" data-do="profileNav" data-id="sec-public" aria-current="true">Public profile</button>
-          <button type="button" data-do="profileNav" data-id="sec-reminders">Event reminders</button>
-          <button type="button" data-do="profileNav" data-id="sec-phone">Phone number</button>
-          <button type="button" data-do="profileNav" data-id="sec-password">Change password</button>
-          <button type="button" data-do="profileNav" data-id="sec-danger">Close account</button>
+          <button type="button" data-do="profileNav" data-id="sec-public" aria-current="true">${icon('user-round', 16)}Public profile</button>
+          <button type="button" data-do="profileNav" data-id="sec-reminders">${icon('bell', 16)}Event reminders</button>
+          <button type="button" data-do="profileNav" data-id="sec-phone">${icon('smartphone', 16)}Phone number</button>
+          <button type="button" data-do="profileNav" data-id="sec-password">${icon('key-round', 16)}Change password</button>
+          <button type="button" data-do="profileNav" data-id="sec-danger">${icon('user-round-x', 16)}Close account</button>
         </nav>
         <div class="profile-foot">${btn('Sign out', 'signOut', '', 'danger-outline')}</div>
       </div>
@@ -155,9 +155,29 @@ actions.filterTier = (tierIdx) => {
   }
   for (const row of $$('.milestone')) row.hidden = val !== 0 && Number(row.dataset.tier) !== val;
 };
+function achievementTrack(branch) {
+  const cards = tiers.map((tier, i) => `
+    <div class="milestone ach-card" data-branch="${branch.toUpperCase()}" data-tier="${i + 1}">
+      <div class="ach-card-top">
+        <span class="ach-medal" data-tier="${tier.toLowerCase()}" aria-hidden="true">${icon('award', 23)}</span>
+        <div class="ach-card-meta"><b>${tier}</b><small hidden></small></div>
+        <span class="ach-progress-text">Checking…</span>
+      </div>
+      <progress value="0" max="1" aria-label="${branch} ${tier}"></progress>
+    </div>`);
+  return `<section class="panel ach-track-panel">
+    <div class="ach-track-head">
+      <h2>${branch} events</h2><p>${branch === 'Free' ? 'Verified check-ins at free events' : 'Verified check-ins at paid ticketed events'}</p>
+    </div>
+    <div class="ach-list">${cards.join('')}</div>
+    <p class="ach-none" hidden></p>
+  </section>`;
+}
+
 export const achievements = () =>
   `<section class="panel ach-strip" id="ach-hero">
     <div class="ach-strip-main">
+      <span class="ach-trophy" aria-hidden="true">${icon('trophy', 30)}</span>
       <h2 id="ach-rank-title">Attendance milestones</h2>
       <p id="ach-rank-sub">Attend verified events to unlock milestone coins and daily mini-game bonuses.</p>
     </div>
@@ -173,12 +193,18 @@ export const achievements = () =>
       <button type="button" role="tab" data-do="achFilter" data-id="progress" aria-selected="false">In progress</button>
     </div>
   </div>
-  <div class="grid ach-tracks">${['Free', 'Paid'].map((branch) => `<section class="panel ach-track-panel"><div class="ach-track-head"><h2>${branch} events</h2><p>${branch === 'Free' ? 'Verified check-ins at free events' : 'Verified check-ins at paid ticketed events'}</p></div><div class="ach-list">${tiers.map((t, i) => `<div class="milestone ach-card" data-branch="${branch.toUpperCase()}" data-tier="${i + 1}"><div class="ach-card-top"><span class="ach-tier-dot" data-tier="${t.toLowerCase()}" aria-hidden="true"></span><div class="ach-card-meta"><b>${t}</b><small hidden></small></div><span class="ach-progress-text">Checking…</span></div><progress value="0" max="1" aria-label="${branch} ${t}"></progress></div>`).join('')}</div></section>`).join('')}</div><div id="achievements-status" aria-live="polite"></div>`;
+  <div id="achievements-status" aria-live="polite"></div>
+  <div class="grid ach-tracks">${['Free', 'Paid'].map(achievementTrack).join('')}</div>`;
 actions.achFilter = (mode) => {
   for (const b of $$('[data-do=achFilter]')) b.setAttribute('aria-selected', String(b.dataset.id === mode));
   for (const row of $$('.page-achievements .milestone')) {
     const u = row.dataset.unlocked === 'true';
     row.hidden = (mode === 'unlocked' && !u) || (mode === 'progress' && u);
+  }
+  for (const panel of $$('.page-achievements .ach-track-panel')) {
+    const message = $('.ach-none', panel);
+    message.hidden = !!$('.milestone:not([hidden])', panel);
+    message.textContent = mode === 'unlocked' ? 'No milestones unlocked yet.' : 'No milestones in progress.';
   }
 };
 export const store = () =>

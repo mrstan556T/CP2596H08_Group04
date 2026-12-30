@@ -114,9 +114,8 @@ function applyRewardsBanner(el, data) {
       }
     });
     const summaryEl = $('[data-played-summary]');
-    if (summaryEl && liveCount > 0) {
-      summaryEl.textContent = `${doneCount} / ${liveCount} played today`;
-    }
+    if (summaryEl)
+      summaryEl.textContent = liveCount ? `${doneCount} / ${liveCount} played today` : 'No games available';
   }
   const goalBox = $('[data-next-goal]');
   if (goalBox && Number.isSafeInteger(balance) && Array.isArray(offers) && offers.length) {
@@ -158,15 +157,15 @@ function applyRewardsBanner(el, data) {
     bonusPill.hidden = false;
     bonusPill.textContent = `+${dailyBonus}/day bonus`;
   }
-  if (el.isConnected && dailyClaimed === true && $('[data-do=attendance]')) {
-    const button = $('[data-do=attendance]');
-    button.disabled = true;
-    button.textContent = 'Checked in today';
+  const checkin = $('.rewards-bento [data-do=attendance]');
+  if (checkin) {
+    checkin.disabled = dailyClaimed === true;
+    checkin.textContent = dailyClaimed ? 'Checked in today' : 'Check in today';
   }
   if (el.isConnected && Number.isSafeInteger(balance) && balance >= 0) {
     for (const value of document.querySelectorAll('[data-game-balance]'))
       value.textContent = balance.toLocaleString('en-US');
-    el.textContent = balance.toLocaleString('en-US', { notation: 'compact' });
+    if (el.matches('[data-coins]')) el.textContent = balance.toLocaleString('en-US');
   }
 }
 
@@ -183,14 +182,29 @@ export async function loadBalance() {
     }
   }
   if (!el) return;
-  if (cachedRewards) applyRewardsBanner(el, cachedRewards);
+  const banner = el.closest('.rewards-bento');
+  const error = $('.rewards-unavailable');
+  if (error) error.hidden = true;
+  banner?.setAttribute('aria-busy', 'true');
   try {
-    const data = await getCachedRewards();
+    const data = cachedRewards || await getCachedRewards();
+    if (banner && (!Array.isArray(data?.games) || !Number.isSafeInteger(data?.balance))) throw new Error();
     applyRewardsBanner(el, data);
   } catch {
-    if (!cachedRewards && el.isConnected) el.parentElement.title = 'Rewards · Balance unavailable';
+    if (!el.isConnected) return;
+    if (error) {
+      error.hidden = false;
+      for (const badge of document.querySelectorAll('[data-game-badge], [data-played-summary]'))
+        badge.textContent = 'Unavailable';
+    }
+  } finally {
+    banner?.setAttribute('aria-busy', 'false');
   }
 }
+actions.retryBalance = () => {
+  cachedRewards = null;
+  return loadBalance();
+};
 const help = {
   fees: [
     'Organizer guide & fees',

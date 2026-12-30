@@ -1,31 +1,47 @@
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
                 xmlns:ui="jakarta.faces.facelets">
     <template id="home-hero">
-        <section class="cc-intro" id="hero-top" aria-label="Concordia">
-            <div class="cc-art" aria-hidden="true">
-                <div class="cc-ring"></div>
-                <div class="cc-object">
-                    <img src="resources/assets/cc-glass.webp"
-                         fetchpriority="high" alt=""/>
-                    <canvas></canvas>
+        <section id="hero-top" class="event-showcase" aria-label="Concordia" aria-roledescription="carousel">
+            <div class="showcase-art" aria-hidden="true">
+                <img src="resources/assets/hero-live.webp" alt="" fetchpriority="high" class="is-current" />
+                <img src="resources/assets/hero-studio.webp" alt="" fetchpriority="low" decoding="async" />
+                <img src="resources/assets/hero-rewards.webp" alt="" fetchpriority="low" decoding="async" />
+            </div>
+            <div class="showcase-story" aria-live="polite" aria-atomic="true">
+                <div class="showcase-context">
+                    <span><i data-lucide="globe"></i>Live events</span>
+                    <span hidden="hidden"><i data-lucide="calendar-plus"></i>Host studio</span>
+                    <span hidden="hidden"><i data-lucide="gift"></i>Member rewards</span>
                 </div>
-                <div class="cc-puddle"></div>
+                <h1>
+                    <span>Find your<br />next event.</span>
+                    <span hidden="hidden">Host your<br />own event.</span>
+                    <span hidden="hidden">Turn coins<br />into perks.</span>
+                </h1>
+                <div class="showcase-actions">
+                    <button type="button" data-do="cityCategory" data-id="">Explore events <i data-lucide="arrow-right"></i></button>
+                    <button type="button" data-do="creator"><i data-lucide="plus"></i>Create event</button>
+                </div>
+                <div class="showcase-actions" hidden="hidden">
+                    <button type="button" data-do="creator">Create event <i data-lucide="arrow-right"></i></button>
+                    <button type="button" data-do="helpTopic" data-id="fees">Host guide</button>
+                </div>
+                <div class="showcase-actions" hidden="hidden">
+                    <a href="#/member/games">Earn coins <i data-lucide="arrow-right"></i></a>
+                    <a href="#/member/store">Browse rewards</a>
+                </div>
             </div>
-            <div class="cc-intro-copy">
-                <h1>Come <em>Together</em><br/>in Can Tho</h1>
-                <p>Discover curated events across Can Tho, bring your own gatherings to life and earn coins &amp; rewards with every check-in.</p>
-                <div class="cc-start"></div>
-                <div class="hero-quick-links"></div>
+            <div class="showcase-controls">
+                <div class="showcase-steps" role="group" aria-label="Choose slide">
+                    <button type="button" aria-label="Slide 1 of 3, explore events" aria-current="true"></button>
+                    <button type="button" aria-label="Slide 2 of 3, host an event"></button>
+                    <button type="button" aria-label="Slide 3 of 3, member rewards"></button>
+                </div>
+                <div class="showcase-arrows">
+                    <button type="button" aria-label="Previous slide"><i data-lucide="chevron-left"></i></button>
+                    <button type="button" aria-label="Next slide"><i data-lucide="chevron-right"></i></button>
+                </div>
             </div>
-            <nav class="hero-dots" aria-label="Home sections">
-                <button type="button" data-do="scroll" data-id="hero-top" aria-current="true" aria-label="Hero"></button>
-                <button type="button" data-do="scroll" data-id="highlights" aria-label="Featured events"></button>
-                <button type="button" data-do="scroll" data-id="city" aria-label="Browse categories"></button>
-                <button type="button" data-do="scroll" data-id="member-perks" aria-label="Member rewards"></button>
-            </nav>
-            <button type="button" class="hero-scroll-cue" data-do="scroll" data-id="highlights" aria-label="Scroll to featured events">
-                <span class="mouse-shell"><i class="mouse-wheel"></i></span>
-            </button>
         </section>
     </template>
     <template id="home-footer">

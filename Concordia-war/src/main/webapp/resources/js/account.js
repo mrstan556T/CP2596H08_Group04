@@ -160,11 +160,14 @@ function renderInboxMarkup(rows) {
       .map(({ n, key }) => {
         const target = noticeTarget(n);
         const isUnread = !seen.has(key);
+        const category = noticeCategory(n);
+        const symbol = { support: 'life-buoy', hosting: 'calendar-days', tickets: 'ticket' }[category];
         const when =
           n.createdAt && Number.isFinite(Date.parse(n.createdAt))
             ? `<time class="inbox-time" datetime="${esc(n.createdAt)}">${esc(noticeTimeFmt.format(new Date(n.createdAt)))} · GMT+7</time>`
             : '';
         return `<article class="inbox-row${isUnread ? ' is-unread' : ''}" data-notice-key="${esc(key)}">
+          <span class="inbox-symbol" data-category="${category}">${icon(symbol, 20)}</span>
           <div class="inbox-body">
             <div class="inbox-head-line">
               ${isUnread ? '<span class="inbox-unread-dot" aria-label="Unread"></span>' : ''}

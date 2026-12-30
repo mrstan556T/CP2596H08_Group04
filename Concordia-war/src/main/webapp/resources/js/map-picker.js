@@ -28,7 +28,10 @@ function loadLeaflet() {
     script.dataset.concordiaLeaflet = '1';
     script.onload = () => {
       if (window.L?.map) resolve(window.L);
-      else reject(new Error('Leaflet failed to initialize.'));
+      else {
+        leafletPromise = null;
+        reject(new Error('Leaflet failed to initialize.'));
+      }
     };
     script.onerror = () => {
       leafletPromise = null;
@@ -37,6 +40,26 @@ function loadLeaflet() {
     document.head.appendChild(script);
   });
   return leafletPromise;
+}
+
+// The map library and the imagery can fail independently. Keep the venue and pin intact.
+function mountTiles(L, map) {
+  const canvas = map.getContainer();
+  const notice = document.createElement('div');
+  notice.className = 'map-unavailable';
+  notice.hidden = true;
+  notice.innerHTML = '<span role="status">Map unavailable</span><button type="button">Retry map</button>';
+  canvas.append(notice);
+  L.DomEvent.disableClickPropagation(notice);
+  const tiles = L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR });
+  tiles.on('load', () => {
+    notice.hidden = [...canvas.querySelectorAll('img.leaflet-tile')].some((img) => img.naturalWidth > 0);
+  });
+  notice.querySelector('button').onclick = () => {
+    notice.hidden = true;
+    tiles.redraw();
+  };
+  tiles.addTo(map);
 }
 
 function makePinIcon(L) {
@@ -109,27 +132,51 @@ export async function geocodePlace(query) {
   return null;
 }
 
-/**
- * Mounts an inline Leaflet mini map. When editable=true, users click or drag the pin
- * to lock exact (lat, lng) coordinates that persist everywhere the event is viewed.
- */
-export async function mountInlineMiniMap(container, { lat, lng, editable = false, onPick = null } = {}) {
+// Only one inline preview is used by a route. Release its Leaflet listeners on navigation.
+let preview;
+function clearPreview() {
+  preview?.observer?.disconnect();
+  preview?.map?.remove();
+  preview = null;
+}
+document.addEventListener('pagerendered', () => {
+  if (preview && !preview.container.isConnected) clearPreview();
+});
+
+export function mountInlineMiniMap(container, options = {}) {
   if (!container) return;
+  clearPreview();
+  container.innerHTML = '<div class="mini-map-state" role="status">Loading map…</div>';
+  const current = { container };
+  preview = current;
+  // Avoid fetching the map library and tiles before the venue section is in sight.
+  if (!window.IntersectionObserver) return renderMiniMap(current, options);
+  current.observer = new IntersectionObserver(([entry], observer) => {
+    if (!entry.isIntersecting || current !== preview) return;
+    observer.disconnect();
+    renderMiniMap(current, options);
+  }, { rootMargin: '180px' });
+  current.observer.observe(container);
+}
+
+async function renderMiniMap(current, options) {
+  const { container } = current;
+  const { lat, lng, editable = false, onPick = null } = options;
   const initLat = parseCoord(lat);
   const initLng = parseCoord(lng);
   const hasPin = initLat !== null && initLng !== null;
   const center = hasPin ? [initLat, initLng] : CAN_THO;
 
-  container.innerHTML = `<div class="mini-map-state">Loading map…</div>`;
-
   let L;
   try {
     L = await loadLeaflet();
   } catch {
-    container.innerHTML = `<div class="mini-map-state">Could not load map. Check internet connection or enter the venue manually.</div>`;
+    if (current !== preview || !container.isConnected) return;
+    container.innerHTML = '<div class="mini-map-state" role="status">Map unavailable<button type="button">Retry map</button></div>';
+    container.querySelector('button').onclick = () => mountInlineMiniMap(container, options);
     return;
   }
-  if (!container.isConnected) return;
+  if (current !== preview || !container.isConnected) return;
 
   container.innerHTML = `
     <div class="mini-map-canvas" aria-label="Pinned venue map"></div>
@@ -151,8 +198,11 @@ export async function mountInlineMiniMap(container, { lat, lng, editable = false
     zoomControl: true,
   });
 
-  L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(map);
-  setTimeout(() => map.invalidateSize(), 120);
+  current.map = map;
+  mountTiles(L, map);
+  requestAnimationFrame(() => {
+    if (current === preview) map.invalidateSize();
+  });
 
   const icon = makePinIcon(L);
   let marker = hasPin || editable ? L.marker(center, { draggable: editable, icon }).addTo(map) : null;
@@ -242,8 +292,11 @@ export async function openMapPicker(targetInput, { latInput = null, lngInput = n
   let chosenAddress = targetInput.value.trim();
 
   const map = L.map(canvasEl, { center: startPos, zoom: initLat !== null ? 16 : 13 });
-  L.tileLayer(TILE_URL, { maxZoom: 19, attribution: TILE_ATTR }).addTo(map);
-  setTimeout(() => map.invalidateSize(), 150);
+  dlg.addEventListener('close', () => map.remove(), { once: true });
+  mountTiles(L, map);
+  requestAnimationFrame(() => {
+    if (dlg.open) map.invalidateSize();
+  });
 
   const icon = makePinIcon(L);
   const marker = L.marker(startPos, { draggable: true, icon }).addTo(map);

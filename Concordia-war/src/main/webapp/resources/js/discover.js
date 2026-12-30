@@ -4,7 +4,7 @@ import { mountInlineMiniMap } from './map-picker.js';
 
 import { registration } from './admission.js';
 import { bookmark, bookmarked, savedNote } from './collection.js';
-import { $, $$, actions, ib, toast, btn, esc, icon, modal, paint, select } from './ui.js';
+import { $, $$, actions, ib, toast, btn, esc, heroPalette, icon, modal, paint, select } from './ui.js';
 import { catalog, pricing, catalogError, retryCatalog } from './data.js';
 
 import { eventType, types } from './categories.js';
@@ -73,7 +73,7 @@ export function searchCatalog(q) {
   actions.navigate('member/discover');
 }
 
-function imageFor(e) {
+export function imageFor(e) {
   const src = String(e.bannerUrl || '');
   return src
     ? `<img src="${esc(src)}" alt="" loading="lazy">`
@@ -145,27 +145,13 @@ actions.cityCategory = (subject) => {
 };
 function categoryButtons() {
   const counts = categoryCounts();
-  const totalAvailable = entries.filter(available).length;
-  const allBtn = btn(
-    '<strong>All</strong><small>' + totalAvailable + '</small>',
-    'pickSubject',
-    '',
-    'category-link',
-  );
+  const allBtn = btn('<strong>All</strong>', 'pickSubject', '', 'category-link');
   return (
     allBtn +
     types()
       .filter((c) => c.active || counts.has(c.id))
       .sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0))
-      .map((c) => {
-        const count = counts.get(c.id) || 0;
-        return btn(
-          '<strong>' + esc(c.name) + '</strong><small>' + count + '</small>',
-          'pickSubject',
-          c.id,
-          'category-link',
-        );
-      })
+      .map((c) => btn('<strong>' + esc(c.name) + '</strong>', 'pickSubject', c.id, 'category-link'))
       .join('')
   );
 }
@@ -191,7 +177,7 @@ function card(e, kind) {
     e.ticketPrice == null
       ? `<span class="event-cost">${categoryLabel(e)}</span>`
       : `<span class="event-cost">${Number(e.remainingSeats) === 0 && e.remainingSeats != null ? (e.waitlistEnabled ? 'Waitlist' : 'Sold out') : esc(ticket(e))}</span>`;
-  const info = `<span class="meta"><span class="meta-text">${esc(venue(e))}</span></span>`;
+  const info = `<span class="meta">${icon(online(e) ? 'video' : 'map-pin', 14)}<span class="meta-text">${esc(venue(e))}</span></span>`;
   const rem = e.remainingSeats != null ? Number(e.remainingSeats) : null;
   const rightMeta =
     rem != null && rem > 0 && rem <= 10
@@ -295,7 +281,7 @@ export function calendarPicks(period) {
       dateKey(e.lastDay).slice(0, period.length) >= period,
   );
   if (!rows.length) return '';
-  return `<div class="suggested"><h3>Happening in Can Tho</h3>${rows
+  return `<div class="suggested"><h3>Happening soon</h3>${rows
     .slice(0, period.length === 10 ? rows.length : 5)
     .map(
       (e) =>
@@ -305,6 +291,9 @@ export function calendarPicks(period) {
 }
 let savedCollectionFilter = 'ALL';
 export function savedEvents() {
+  if (catalogError) {
+    return `<div id="bookmarks"><div class="panel saved-empty" role="alert">${icon('cloud-off', 32)}<h2>Unable to load saved events</h2>${btn('Retry', 'retryCatalog', '', 'primary')}</div></div>`;
+  }
   loadEntries();
   const saved = entries.filter((e) => bookmarked(e.id));
   const groups = new Map();
@@ -320,11 +309,11 @@ export function savedEvents() {
   const filterBar = saved.length
     ? `<div class="saved-toolbar">
         <div class="seg-tabs saved-filter-tabs" role="tablist" aria-label="Filter saved collections">
-          <button type="button" role="tab" data-do="savedFilter" data-id="ALL" aria-selected="${savedCollectionFilter === 'ALL'}">All saved <span class="tab-count">${saved.length}</span></button>
+          <button type="button" role="tab" data-do="savedFilter" data-id="ALL" aria-selected="${savedCollectionFilter === 'ALL'}">All saved</button>
           ${[...groups.entries()]
             .map(
-              ([g, n]) =>
-                `<button type="button" role="tab" data-do="savedFilter" data-id="${esc(g)}" aria-selected="${savedCollectionFilter === g}">${esc(g)} <span class="tab-count">${n}</span></button>`,
+              ([g]) =>
+                `<button type="button" role="tab" data-do="savedFilter" data-id="${esc(g)}" aria-selected="${savedCollectionFilter === g}">${esc(g)}</button>`,
             )
             .join('')}
         </div>
@@ -397,7 +386,7 @@ export function discovery() {
   ];
   const areas = [
     ['', 'All locations'],
-    ['city', 'Can Tho'],
+    ['city', 'In person'],
     ...(entries.some(online) ? [['online', 'Online']] : []),
     ...places.map((p) => ['place-' + p, p]),
   ];
@@ -405,15 +394,21 @@ export function discovery() {
   return `<div id="discover"><div class="explore-wrap discover-content">
  <div class="discover-hero-head">
    <h1>Discover</h1>
-   <div class="discover-hero-actions">${btn('Plan a day', 'dayPlanner', '', 'outline')}${btn('Surprise me', 'surprise', '', 'outline shuffle', 'aria-label="Surprise me"')}</div>
+   <div class="discover-hero-actions">${btn(icon('calendar-days', 16) + ' Plan a day', 'dayPlanner', '', 'outline', 'aria-label="Plan a day" title="Plan a day"')}${btn(icon('shuffle', 16) + ' Surprise me', 'surprise', '', 'outline shuffle', 'aria-label="Surprise me" title="Surprise me"')}</div>
  </div>
  <section id="upcoming" aria-label="Filter events">
    <div id="event-filters" class="discover-toolbar" role="search">
-     <div class="discover-filter-input">${icon('search', 15)}<input type="search" name="query" value="${esc(filters.query)}" aria-label="Filter events" placeholder="Filter by title, venue, or host"></div>
+     <div class="discover-filter-input">${icon('search', 19)}<input type="search" name="query" value="${esc(filters.query)}" aria-label="Filter events" placeholder="Search events or venues"></div>
      <select name="area" aria-label="Location">${areas.map(([key, name]) => `<option value="${esc(key)}" ${key === filters.area ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>
      <select name="when" aria-label="Date">${['Any date', 'Today', 'Tomorrow', 'This weekend', 'Next 7 days', 'Pick a date'].map((t, i) => `<option value="${i}" ${i == filters.when ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
      <input class="day-picker" type="date" name="day" aria-label="Event date" min="${dateKey(Date.now())}" value="${esc(filters.day)}" ${filters.when === 5 ? '' : 'hidden'}>
      <select name="cost" aria-label="Tickets">${pricing.map((t, i) => `<option value="${i}" ${i == filters.cost ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+   </div>
+   <div id="categories" class="discover-categories">
+     <div class="topic-words">${categoryButtons()}</div>
+     ${btn('More', 'allCategories', '', 'plain more-cats-btn')}
+   </div>
+   <div class="result-options">
      <div class="browse-tabs" role="group" aria-label="Sort events">${[
        ['featured', 'Featured'],
        ['soon', 'Upcoming'],
@@ -424,14 +419,9 @@ export function discovery() {
        .join('')}</div>
      <div class="layout-switch">${ib('layout-grid', 'Grid view', 'viewEvents', 'grid')}${ib('list', 'List view', 'viewEvents', 'list')}</div>
    </div>
-   <div id="categories" class="discover-categories">
-     <div class="topic-words">${categoryButtons()}</div>
-     ${btn('More', 'allCategories', '', 'plain more-cats-btn')}
-   </div>
  </section>
  <section id="events">
-   <div class="listing-meta-row">
-     <span class="listing-count" role="status"></span>
+   <div class="listing-meta-row" hidden>
      <div id="active-filter-chips" class="active-filter-chips" hidden></div>
      ${btn('', 'reset', '', 'plain reset-events')}
    </div>
@@ -550,7 +540,7 @@ function results() {
     if (filters.query.trim()) chips.push(['query', `"${filters.query.trim()}"`]);
     if (filters.subject) chips.push(['subject', types().find((c) => c.id === filters.subject)?.name || 'Category']);
     if (filters.area) {
-      const areaLbl = filters.area === 'city' ? 'Can Tho' : filters.area === 'online' ? 'Online' : filters.area.replace(/^place-/, '');
+      const areaLbl = filters.area === 'city' ? 'In person' : filters.area === 'online' ? 'Online' : filters.area.replace(/^place-/, '');
       chips.push(['area', areaLbl]);
     }
     if (filters.when) {
@@ -574,9 +564,9 @@ function results() {
     resetBtn.hidden = !active || chipCount > 0;
     resetBtn.textContent = 'Reset';
   }
-  const countEl = $('.listing-count');
-  if (countEl) {
-    countEl.textContent = `${list.length} ${list.length === 1 ? 'event' : 'events'} · Can Tho time (GMT+7)`;
+  const metaRow = $('.listing-meta-row');
+  if (metaRow) {
+    metaRow.hidden = chipCount === 0 && !(active && chipCount === 0);
   }
   const grid = $('.event-grid');
   if (catalogError) {
@@ -600,7 +590,7 @@ export function mountDiscovery() {
   if (jumpToDate) {
     jumpToDate = false;
     requestAnimationFrame(() => {
-      if (box.isConnected) actions.scroll('upcoming');
+      if (box.isConnected) actions.scroll(filters.day || filters.subject || filters.query ? 'upcoming' : 'hero-top');
     });
   }
   syncCategories();
@@ -687,17 +677,13 @@ actions.eventInfo = (id) => {
   const e = entries.find((row) => row.index === +id);
   if (e) actions.navigate('events/' + encodeURIComponent(e.id));
 };
-function detailHeroContrast(hex) {
-  const clean = /^#[0-9a-fA-F]{6}$/.test(hex || '') ? hex.slice(1) : '111111';
-  const r = parseInt(clean.substring(0, 2), 16);
-  const g = parseInt(clean.substring(2, 4), 16);
-  const b = parseInt(clean.substring(4, 6), 16);
-  return (r * 299 + g * 587 + b * 114) / 1000 > 155 ? '#111111' : '#ffffff';
-}
 export function details(key) {
   const e = eventById(key);
+  if (!e && catalogError) {
+    return `<section class="sheet event-status" role="alert">${icon('cloud-off', 32)}<h1>Unable to load this event</h1>${btn('Retry', 'retryCatalog', '', 'primary')}</section>`;
+  }
   if (!e)
-    return `<section class="sheet"><a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a><h1>Event unavailable</h1></section>`;
+    return `<section class="sheet event-status">${icon('calendar-x', 32)}<h1>Event unavailable</h1><p>This event is not listed in the current schedule.</p><a class="new-event" href="#/member/discover">Explore events</a></section>`;
   const closed = {
     POSTPONED: 'Postponed · Registration paused',
     CANCELED: 'Cancelled',
@@ -705,8 +691,7 @@ export function details(key) {
     SOLD_OUT: 'Sold out',
   }[e.status];
   const heroBg = /^#[0-9a-fA-F]{6}$/.test(e.themeColor || '') ? e.themeColor : '#111111';
-  const heroInk = detailHeroContrast(heroBg);
-  const heroAccent = heroInk === '#ffffff' ? '#d4d4d8' : '#52525b';
+  const { ink: heroInk, accent: heroAccent } = heroPalette(heroBg);
   const cmsHtml = renderCmsReadOnly(e.contentJson || e.layoutJson || '[]');
   const hasCoords = !e.hideVenue && e.venueLat != null && e.venueLng != null && e.venueLat !== '' && e.venueLng !== '';
   const spotsText = closed || (e.remainingSeats != null ? `${esc(e.remainingSeats)} spots left` : 'Availability not listed');
@@ -721,15 +706,15 @@ export function details(key) {
   return `<section class="event-detail-page">
  <div class="detail-top-nav">
   <a class="back-pill" href="#/member/discover">${icon('arrow-left', 15)}<span>Discover</span></a>
-  <div class="row detail-actions">${bookmark(e)}${btn('Copy link', 'copyEventLink', e.id, 'outline')}${btn('Add to calendar', 'calendarFile', e.index, 'outline')}${e.sourceUrl ? btn('Share source', 'shareSource', e.index, 'outline') : ''}</div>
+  <div class="row detail-actions">${bookmark(e)}${btn(icon('link', 16) + '<span>Copy link</span>', 'copyEventLink', e.id, 'outline', 'aria-label="Copy link" title="Copy link"')}${btn(icon('calendar-plus', 16) + '<span>Add to calendar</span>', 'calendarFile', e.index, 'outline', 'aria-label="Add to calendar" title="Add to calendar"')}${e.sourceUrl ? btn(icon('share', 16) + '<span>Share source</span>', 'shareSource', e.index, 'outline', 'aria-label="Share source" title="Share source"') : ''}</div>
  </div>
  <article class="detail-sheet ${cmsHtml ? 'has-cms' : ''}">
   <header class="detail-hero" style="--hero-bg:${esc(heroBg)};--hero-ink:${heroInk};--hero-accent:${heroAccent};">
    <div class="detail-hero-banner">${imageFor(e)}</div>
    <div class="detail-hero-body">
     <div class="detail-hero-meta">
-     <span class="detail-hero-meta-item"><span>${esc(formatEvent(e))} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</span></span>
-     <span class="detail-hero-meta-item"><span id="venue-display">${esc(venue(e))}</span></span>
+     <span class="detail-hero-meta-item">${icon('calendar-days', 16)}<span>${esc(formatEvent(e))} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</span></span>
+     <span class="detail-hero-meta-item">${icon('map-pin', 16)}<span id="venue-display">${esc(venue(e))}</span></span>
     </div>
     <h1>${esc(e.title)}</h1>
     <p class="detail-hero-desc">${esc(e.description)}</p>

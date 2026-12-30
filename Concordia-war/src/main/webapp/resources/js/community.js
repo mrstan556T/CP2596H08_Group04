@@ -3,7 +3,7 @@ import { accountControl, signedIn, roleHome, isStaff, roleLabel, authTab } from 
 import { loadTickets, cachedTicketsHtml } from './admission.js';
 import { peekProfile } from './home-sections.js';
 
-import { showDrafts } from './drafts.js';
+import { showDrafts, syncDraftCount } from './drafts.js';
 import { monthCounts, calendarPicks, savedEvents } from './discover.js';
 import { pageHeader, actions, btn, ib, icon, esc, $, $$, paint, empty } from './ui.js';
 import { landing, mountLanding } from './landing.js';
@@ -18,6 +18,7 @@ export const pages = {
   tickets: ['My tickets', schedule],
   hostReports: ['Reports', ops],
   events: ['My events', schedule],
+  drafts: ['Drafts', draftsPage],
   favorites: ['Saved', savedEvents],
   checkin: ['QR check-in', ops],
   attendees: ['Attendees', attendees],
@@ -33,7 +34,7 @@ export const pages = {
 };
 const memberGroups = [
   { key: 'calendar', title: 'My calendar', pages: ['tickets'] },
-  { key: 'events', title: 'My events', pages: ['events', 'attendees', 'checkin', 'hostReports'] },
+  { key: 'events', title: 'My events', pages: ['events', 'drafts', 'attendees', 'checkin', 'hostReports'] },
   { key: 'studio', title: 'Create Event', pages: ['create'] },
   { key: 'rewards', title: 'Rewards', pages: ['games', 'store', 'achievements'] },
   {
@@ -43,8 +44,9 @@ const memberGroups = [
   },
 ];
 const topNavGroup = (page) => {
+  if (page === 'home') return 'home';
   if (page === 'tickets') return 'calendar';
-  if (['events', 'attendees', 'checkin', 'hostReports'].includes(page)) return 'events';
+  if (['events', 'drafts', 'attendees', 'checkin', 'hostReports'].includes(page)) return 'events';
   if (page === 'create') return 'studio';
   if (['games', 'store', 'achievements'].includes(page)) return 'rewards';
   return '';
@@ -56,6 +58,7 @@ const pageIcons = {
   create: 'plus',
   hostReports: 'chart-column',
   events: 'calendar-plus',
+  drafts: 'file-pen',
   favorites: 'bookmark',
   games: 'gamepad-2',
   store: 'gift',
@@ -73,20 +76,19 @@ function link(page, text, active = false, cls = '') {
 }
 export function memberBar(page, guest = false) {
   const staff = isStaff();
-  const activeGroup = topNavGroup(page);
   const memberNav = !guest && !staff;
   return `<a href="#/" class="brand"><span class="mark"></span>Concordia</a>
   <nav class="main-nav" aria-label="Main">
-    <a href="#/member/discover" ${page === 'discover' ? 'aria-current="page"' : page === 'detail' ? 'aria-current="location"' : ''}>Discover</a>
+    <a href="#/member/discover" ${page === 'discover' ? 'aria-current="page"' : page === 'detail' ? 'aria-current="location"' : ''}>${icon('compass', 19)}Discover</a>
     ${
       staff
         ? `<a href="#/${roleHome()}" class="staff-return-link">${icon('layout-dashboard', 16)}<span>Workspace</span></a>`
         : memberNav
-          ? `<a href="#/member/tickets" data-nav="calendar" ${activeGroup === 'calendar' ? 'aria-current="page"' : ''}>My tickets</a>
-             <a href="#/member/events" data-nav="events" ${activeGroup === 'events' ? 'aria-current="page"' : ''}>My events</a>
-             <a href="#/member/create" data-nav="studio" ${activeGroup === 'studio' ? 'aria-current="page"' : ''}>Create Event</a>
-             <a href="#/member/games" data-nav="rewards" ${activeGroup === 'rewards' ? 'aria-current="page"' : ''}>Rewards</a>`
-          : btn('Create Event', 'creator', '', 'plain create-entry', page === 'create' ? 'aria-current="page"' : '')
+          ? `<a href="#/member/tickets" data-nav="calendar" aria-label="My tickets">${icon('ticket', 19)}<span><span class="nav-extra">My </span>tickets</span></a>
+             <a href="#/member/events" data-nav="events" aria-label="My events">${icon('calendar-days', 19)}<span><span class="nav-extra">My </span>events</span></a>
+             <a href="#/member/create" data-nav="studio" aria-label="Create event">${icon('circle-plus', 19)}<span>Create<span class="nav-extra"> event</span></span></a>
+             <a href="#/member/games" data-nav="rewards">${icon('gift', 19)}Rewards</a>`
+          : btn('Create event', 'creator', '', 'plain create-entry')
     }
   </nav>
   <div class="tools">
@@ -172,6 +174,7 @@ function memberSubnavHtml(group, activeId) {
 function sectionSwitcherHtml(group, activeId) {
   const labels = {
     events: 'Events',
+    drafts: 'Drafts',
     attendees: 'Attendees',
     checkin: 'QR check-in',
     hostReports: 'Reports',
@@ -179,11 +182,15 @@ function sectionSwitcherHtml(group, activeId) {
     store: 'Redeem',
     achievements: 'Achievements',
   };
+  const compact = { attendees: 'Guests', checkin: 'Check-in' };
   return `<nav class="seg-tabs section-switcher" aria-label="${group.title}">${group.pages
-    .map(
-      (k) =>
-        `<a href="#/member/${k}" ${activeId === k ? 'aria-current="page"' : ''}><span>${labels[k] || pages[k][0]}</span></a>`,
-    )
+    .map((k) => {
+      const label = labels[k] || pages[k][0];
+      const name = compact[k]
+        ? `<span class="nav-extra">${label}</span><span class="nav-short">${compact[k]}</span>`
+        : `<span>${label}</span>`;
+      return `<a href="#/member/${k}" ${compact[k] ? `aria-label="${label}"` : ''} ${activeId === k ? 'aria-current="page"' : ''}>${name}</a>`;
+    })
     .join('')}</nav>`;
 }
 function memberHeaderCta(id) {
@@ -194,7 +201,7 @@ function memberHeaderCta(id) {
   return '';
 }
 function memberBodyHtml(id) {
-  return `${id === 'create' ? '' : pageHeader(pages[id][0], '', memberHeaderCta(id))}${pages[id][1](id)}`;
+  return `${id === 'create' ? '' : pageHeader(pages[id][0], '', memberHeaderCta(id))}<div class="member-view stack">${pages[id][1](id)}</div>`;
 }
 export function memberPage(id) {
   if (id === 'discover') return landing();
@@ -202,7 +209,7 @@ export function memberPage(id) {
     return `<div class="sheet">${pageHeader(pages[id][0], 'Sign in to continue.')}<div>${btn('Sign in', 'auth', 'login', 'primary')}</div></div>`;
 
   return `<div class="member-page page-${id}">
-    <div class="member-body stack">${memberBodyHtml(id)}</div>
+    <div class="member-body stack" data-group="${groupFor(id).key}">${memberBodyHtml(id)}</div>
   </div>`;
 }
 export function patchMemberPage(id) {
@@ -213,13 +220,30 @@ export function patchMemberPage(id) {
   if (!body) return false;
   if (subnav) subnav.remove();
 
+  const nextGroup = groupFor(id).key;
+  const sameGroup =
+    id !== 'create' &&
+    ['events', 'rewards'].includes(nextGroup) &&
+    body.dataset.group === nextGroup &&
+    body.querySelector(':scope > .desk-title .section-switcher') &&
+    body.querySelector(':scope > .member-view');
+
   shell.className = `member-page page-${id}`;
-  body.classList.remove('cc-enter');
-  body.innerHTML = memberBodyHtml(id);
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    void body.offsetWidth;
-    body.classList.add('cc-enter');
+  if (sameGroup) {
+    const h1 = body.querySelector(':scope > .desk-title h1');
+    if (h1) h1.textContent = pages[id][0];
+    const switcher = body.querySelector(':scope > .desk-title .section-switcher');
+    for (const a of $$(':scope > a', switcher)) {
+      if (a.getAttribute('href') === '#/member/' + id) a.setAttribute('aria-current', 'page');
+      else a.removeAttribute('aria-current');
+    }
+    const view = body.querySelector(':scope > .member-view');
+    view.innerHTML = pages[id][1](id);
+    return true;
   }
+
+  body.dataset.group = nextGroup;
+  body.innerHTML = memberBodyHtml(id);
   return true;
 }
 const calendarDate = () =>
@@ -244,6 +268,20 @@ function monthView() {
     counts = monthCounts(y, m, len);
   return `<div class="between">${ib('chevron-left', 'Previous month', 'month', -1)}<strong>${month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong>${ib('chevron-right', 'Next month', 'month', 1)}</div><div class="date-grid">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((n) => '<small>' + n + '</small>').join('')}${'<span></span>'.repeat((month.getDay() + 6) % 7)}${Array.from({ length: len }, (_, i) => btn('<span>' + (i + 1) + '</span>' + (counts[i] ? '<b>' + counts[i] + '</b>' : ''), 'day', i + 1, new Date(y, m, i + 1).toDateString() === today.toDateString() ? 'today' : '', `aria-label="${i + 1}, ${counts[i]} public events" aria-pressed="${day === i + 1}"`)).join('')}</div>`;
 }
+function draftsPage() {
+  return `<div class="host-desk">
+    <section class="panel host-drafts-panel">
+      <div class="panel-head-row">
+        <div>
+          <h2>Saved drafts</h2>
+          <p class="cc-muted" style="margin:4px 0 0">Stored locally in this browser. Save multiple event drafts and resume any time.</p>
+        </div>
+        ${btn('New draft', 'loadDraft', 'new', 'primary')}
+      </div>
+      <div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div>
+    </section>
+  </div>`;
+}
 function schedule(id) {
   const hosting = id === 'events';
   const selected = day && new Date(month.getFullYear(), month.getMonth(), day);
@@ -260,7 +298,6 @@ function schedule(id) {
       </div>
     </div>
     <section class="panel host-events-panel"><div class="panel-head-row"><h2>Hosted events</h2></div><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>
-    <section class="panel host-drafts-panel"><div class="panel-head-row"><h2>Saved drafts <span class="tab-count" id="drafts-count"></span></h2>${btn('New draft', 'loadDraft', 'new', 'outline tool-mini-btn')}</div><div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div></section>
     </div>`;
   const period =
     ticketScope === 'UPCOMING' && !day
@@ -303,15 +340,6 @@ function schedule(id) {
     <div id="my-tickets" role="status" data-date="${period}">${cachedTicketsHtml(period)}</div>
   </div>`;
 }
-document.addEventListener('input', (e) => {
-  if (e.target.name !== 'ticketSearch') return;
-  const q = e.target.value.trim().toLowerCase();
-  const root = $('#my-tickets');
-  if (!root) return;
-  for (const card of $$('.pass-stack .pass-card', root)) {
-    card.hidden = !!q && !(card.dataset.search || card.textContent.toLowerCase()).includes(q);
-  }
-});
 function redrawCalendar() {
   const id = location.hash.split('/').pop();
   const previous = document.activeElement;
@@ -408,8 +436,13 @@ export function mountMember(id) {
   if (id === 'disputes' && $('#requests')) mountRequests();
   if (id === 'create' && $('[data-form=event]')) mountCreator();
   if (id === 'events') {
-    if ($('.draft-index')) showDrafts($('.draft-index'));
     watchHostedTable();
+  }
+  if (id === 'drafts') {
+    if ($('.draft-index')) showDrafts($('.draft-index'));
+  }
+  if (['events', 'drafts', 'attendees', 'checkin', 'hostReports'].includes(id)) {
+    syncDraftCount();
   }
   if (id === 'discover') mountLanding();
 }

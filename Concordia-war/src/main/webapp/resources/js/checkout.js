@@ -1,7 +1,8 @@
 import { request, resolveCheckoutPath } from './gateway.js';
 import { actions, btn, esc, icon, $, paint, toast } from './ui.js';
 import { signedIn, roleHome, isStaff, roleLabel } from './auth.js';
-import { eventById } from './discover.js';
+import { eventById, imageFor } from './discover.js';
+import { catalogError } from './data.js';
 let receipt;
 const path = (id) => 'checkout/' + encodeURIComponent(id);
 actions.registerEvent = (id) => {
@@ -13,7 +14,9 @@ actions.registerEvent = (id) => {
 };
 export function checkoutPage(id, done) {
   if (done)
-    return `<div class="sheet"><h1>Registration status</h1>${receipt?.eventId === id && signedIn() ? `<p>${esc(receipt.title)} · ${esc(receipt.status.replaceAll('_', ' '))}</p><p>Reference ${esc(receipt.id)}</p>` : '<p>Check your tickets for the latest status.</p>'}<a href="#/member/tickets">My tickets</a></div>`;
+    return `<section class="sheet event-status">${icon('ticket', 32)}<h1>Registration status</h1>
+      ${receipt?.eventId === id && signedIn() ? `<p>${esc(receipt.title)} · ${esc(receipt.status.replaceAll('_', ' '))}</p><p>Reference ${esc(receipt.id)}</p>` : '<p>Check your tickets for the latest status.</p>'}
+      <a href="#/member/tickets" class="new-event">My tickets</a></section>`;
   return `<div class="sheet purchase"><a class="back-pill" href="#/events/${encodeURIComponent(id)}">${icon('arrow-left', 16)}<span>Event details</span></a><h1>Checkout</h1><div id="purchase" class="panel stack" aria-live="polite"><span class="cc-loading-inline">Checking availability…</span></div></div>`;
 }
 document.addEventListener('sessionchange', () => (receipt = undefined));
@@ -28,6 +31,10 @@ export async function startCheckout(id) {
   if (isStaff()) {
     root.innerHTML = `<div class="staff-readonly-note" role="note">${icon('eye', 16)}<span><strong>${esc(roleLabel())} · Read-only preview</strong> — Ticket checkout is restricted to member accounts.</span></div><div class="row"><a class="new-event" href="#/${roleHome()}">Back to Workspace</a></div>`;
     paint();
+    return;
+  }
+  if (!event && catalogError) {
+    root.innerHTML = 'Unable to load this event. ' + btn('Retry', 'retryCatalog', '', 'outline');
     return;
   }
   if (
@@ -231,10 +238,16 @@ export async function startCheckout(id) {
       `<h2>Attendees</h2><p>You are the first holder. Tickets cannot be transferred.</p>${quote.mode === 'REGISTER' && quote.maxHolders !== 1 ? `<label>Invite verified members (optional)<textarea rows="3" placeholder="One email per line" ${draft ? 'readonly' : ''}>${esc(emails.join('\n'))}</textarea></label><p>Up to ${esc(quote.maxHolders ?? 10)} holders including you. Invitations expire after 24 hours or at sale close, whichever comes first. No seats are held.</p>` : ''}`,
       `<h2>Review your order</h2><p>${emails.length + 1} named holder(s) · You ${esc(emails.join(', '))}</p><p>${esc(quote.terms || event.terms || 'Review the organizer’s policies before confirming.')}</p>`,
     ];
-    root.innerHTML = `<strong>${esc(event.title)}</strong><p>${esc(new Date(quote.startDate).toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }))} GMT+7</p><ol class="progress">${['Tickets', 'Attendees', 'Review'].map((v, i) => `<li ${i === step ? 'aria-current="step"' : ''}>${i + 1}. ${v}</li>`).join('')}</ol>
+    const start = new Date(quote.startDate).toLocaleString('en-US', {
+      timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'medium', timeStyle: 'short',
+    });
+    root.innerHTML = `<div class="purchase-event">${imageFor(event)}
+      <div><strong>${esc(event.title)}</strong><p>${esc(start)} · GMT+7</p></div></div>
+ <ol class="progress" aria-label="Checkout steps">${['Tickets', 'Attendees', 'Review'].map((v, i) =>
+    `<li ${i === step ? 'aria-current="step"' : ''}>${v}</li>`).join('')}</ol>
  <div class="step-pane stack">${panes[step]}</div>
  <strong>${voucher ? 'Applied voucher · ' : ''}${quote.mode === 'REGISTER' ? 'Total · ' + amount : 'No payment or seat reservation yet'}</strong>
- <div class="row">${draft ? btn('Start a separate order', 'restartOrder') : ''}${step && !draft ? btn('Back', 'stepBack') : ''}${btn(step === 2 ? 'Confirm' : draft ? 'Refresh invitations' : 'Continue', step === 2 ? 'confirmRegistration' : 'continueStep', '', 'primary')}<a href="#/member/tickets">My tickets</a></div><p class="feedback" role="status"></p>`;
+ <div class="row">${draft ? btn('Start a separate order', 'restartOrder', '', 'outline') : ''}${step && !draft ? btn('Back', 'stepBack', '', 'outline') : ''}${btn(step === 2 ? 'Confirm' : draft ? 'Refresh invitations' : 'Continue', step === 2 ? 'confirmRegistration' : 'continueStep', '', 'primary')}<a href="#/member/tickets">My tickets</a></div><p class="feedback" role="status"></p>`;
     $('.primary', root).onclick = () => (draft && step === 1 ? refresh() : next());
     const restart = $('[data-do=restartOrder]', root);
     if (restart)
