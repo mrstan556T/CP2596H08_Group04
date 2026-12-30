@@ -41,7 +41,7 @@ function filters(root) {
   const panel = root.closest('.panel') || root;
   const data = { zone: document.body.dataset.zone };
   for (const el of $$('input[name],select[name]', panel)) {
-    if (el.closest('[data-records]')) continue;
+    if (el.closest('[data-records]') || el.matches('[data-local-filter],[data-table-filter]')) continue;
     data[el.name] = el.tagName === 'SELECT' ? el.selectedOptions[0]?.text : el.value.trim();
   }
   if (root.dataset.records === 'report') {
@@ -68,7 +68,9 @@ async function refresh(root) {
   const cacheable =
     ['ledger', 'coins'].includes(key) || ['moderator', 'admin'].includes(params.zone);
   const cacheKey = cacheable ? JSON.stringify({ key, ...params }) : null;
-  const cached = cacheKey ? recordCache.get(cacheKey) : null;
+  const cachedEntry = cacheKey ? recordCache.get(cacheKey) : null;
+  const cached = cachedEntry?.data || null;
+  const fresh = cachedEntry && Date.now() - cachedEntry.at < 15000;
   const paintResponse = (response) => {
     const { columns, rows, totals } = response;
     if (!Array.isArray(columns) || !columns.length || !Array.isArray(rows)) throw new Error();
@@ -194,6 +196,7 @@ async function refresh(root) {
     try {
       paintResponse(cached);
     } catch {}
+    if (fresh) return;
   } else {
     root.innerHTML = '<div class="cc-skel-table" aria-label="Loading records"></div>';
   }
@@ -201,7 +204,7 @@ async function refresh(root) {
     const response = await request('records.list', { view: key, ...params }, controller.signal);
     if (controller.signal.aborted || !root.isConnected) return;
     const changed = !cached || JSON.stringify(response) !== JSON.stringify(cached);
-    if (cacheKey) recordCache.set(cacheKey, response);
+    if (cacheKey) recordCache.set(cacheKey, { data: response, at: Date.now() });
     if (changed) paintResponse(response);
   } catch {
     if (cached || controller.signal.aborted || !root.isConnected) return;
@@ -256,7 +259,8 @@ function review(root, row, allowed, columns = []) {
   const fmtVal = (v) => {
     const s = String(v ?? '');
     const m = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z$/.exec(s);
-    return m ? `${m[1]} ${m[2]} UTC` : prettyLabel(s);
+    if (m) return `${m[1]} ${m[2]} UTC`;
+    return s.includes('@') ? s : prettyLabel(s);
   };
   const fieldsHtml =
     columns.length > 1
@@ -387,7 +391,7 @@ document.addEventListener('change', (e) => {
   if (filter.matches('[name=hostedEvent]') || filter.closest('.filters'))
     $$('[data-records=report]').forEach(refresh);
   if (
-    filter.matches('select,input[type=date]') &&
+    filter.matches('select:not([data-local-filter]),input[type=date]') &&
     !filter.closest('.filters') &&
     filter.name !== 'hostedEvent'
   )
@@ -534,11 +538,23 @@ function formatTableCell(colName, formatted, ci, viewKey = '') {
   }
   if (ci > 0 && /^[+-]?\$?-?\d[\d,]*(\.\d+)?%?$/.test(trimmed)) {
     const isDelta = /^(usd|change)$/i.test(col.trim());
+    const isMoney =
+      /usd|budget|held|paid|refund|revenue|fee/i.test(col) ||
+      (viewKey === 'ledger' && /balance/i.test(col));
     const n = Number(trimmed.replace(/[^0-9.-]/g, ''));
     const cls = isDelta && n > 0 ? 'cell-num num-pos' : isDelta && n < 0 ? 'cell-num num-neg' : 'cell-num';
     let display = isDelta && n > 0 && !trimmed.startsWith('+') ? '+' + trimmed : raw;
-    if (viewKey === 'offers' && /cost/i.test(col)) display = `${trimmed} coins`;
-    if (viewKey === 'offers' && /budget/i.test(col) && !trimmed.startsWith('$')) display = `$${trimmed}`;
+    if (isMoney && Number.isFinite(n)) {
+      const absFmt = Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      display = isDelta
+        ? `${n > 0 ? '+' : n < 0 ? '-' : ''}$${absFmt}`
+        : `${n < 0 ? '-' : ''}$${absFmt}`;
+    } else if (viewKey === 'offers' && /cost/i.test(col)) {
+      display = `${n.toLocaleString('en-US')} coins`;
+    } else if (viewKey === 'coins' && Number.isFinite(n)) {
+      const absInt = Math.abs(n).toLocaleString('en-US');
+      display = isDelta ? `${n > 0 ? '+' : n < 0 ? '-' : ''}${absInt}` : absInt;
+    }
     return `<span class="${cls}">${esc(display)}</span>`;
   }
   if (trimmed.length > 72 && !/email/i.test(col)) {
@@ -557,7 +573,7 @@ function reportActionLink(reportId, zone, eventId) {
   if (zone === 'member') {
     if (reportId === 'Occupancy') return ['Manage attendees', '#/member/attendees'];
     if (reportId === 'Registrations, check-ins and no-shows') return ['Open QR check-in', '#/member/checkin'];
-    return eventId ? ['View public page', '#/events/' + encodeURIComponent(eventId)] : ['My events', '#/member/events'];
+    return ['My wallet', '#/member/wallet'];
   }
   const map = {
     'Sales and platform fees': ['Open settlements', '#/admin/settlements'],
@@ -878,20 +894,20 @@ function mountReportCanvas(root, { reportId, rows }) {
         canvas,
         rows.map((r) => prettyLabel(r.cells[0])),
         [
-          { label: 'Issued', data: rows.map((r) => num(r.cells[1])), color: '#234ec6' },
-          { label: 'Voided', data: rows.map((r) => num(r.cells[2])), color: '#e11d48' },
+          { label: 'Issued', data: rows.map((r) => num(r.cells[1])), color: '#0b57d0' },
+          { label: 'Voided', data: rows.map((r) => num(r.cells[2])), color: '#c5221f' },
         ],
       );
       break;
     case 'Occupancy': {
       const pct = num(rows[0].cells[3]);
-      renderGaugeChart(canvas, pct, { accent: pct >= 85 ? '#059669' : '#234ec6', label: 'Occupied' });
+      renderGaugeChart(canvas, pct, { accent: pct >= 85 ? '#137333' : '#0b57d0', label: 'Occupied' });
       const bar = $('.report-canvas-side', root);
       if (bar) {
         renderBarChart(
           bar,
           ['Active tickets', 'Remaining spots'],
-          [{ label: 'Spots', data: [num(rows[0].cells[1]), Math.max(0, num(rows[0].cells[2]))], colors: ['#234ec6', '#cbd5e1'] }],
+          [{ label: 'Spots', data: [num(rows[0].cells[1]), Math.max(0, num(rows[0].cells[2]))], colors: ['#0b57d0', '#e3e7ee'] }],
           { horizontal: true, showLegend: false },
         );
       }
@@ -900,13 +916,13 @@ function mountReportCanvas(root, { reportId, rows }) {
     case 'Registrations, check-ins and no-shows': {
       const reg = num(rows[0].cells[0]), adm = num(rows[0].cells[1]), ns = num(rows[0].cells[2]);
       const rate = reg > 0 ? (adm / reg) * 100 : 0;
-      renderGaugeChart(canvas, rate, { accent: '#0d9488', label: 'Checked in' });
+      renderGaugeChart(canvas, rate, { accent: '#137333', label: 'Checked in' });
       const bar = $('.report-canvas-side', root);
       if (bar) {
         renderBarChart(
           bar,
           ['Admitted', 'Pending door', 'No-shows'],
-          [{ label: 'Guests', data: [adm, Math.max(0, reg - adm - ns), ns], colors: ['#0d9488', '#234ec6', '#e11d48'] }],
+          [{ label: 'Guests', data: [adm, Math.max(0, reg - adm - ns), ns], colors: ['#137333', '#0b57d0', '#c5221f'] }],
           { horizontal: true, showLegend: false },
         );
       }
@@ -926,14 +942,17 @@ function buildReportView(response, params, headers, cells) {
           ? 'Filtered range'
           : 'All matching events';
   const jump = reportActionLink(reportId, params.zone, params.eventId);
-  const toolbar = `<div class="viz-toolbar">
+  const toolbar =
+    params.zone === 'member'
+      ? ''
+      : `<div class="viz-toolbar">
     <div class="viz-meta">
       <span class="viz-scope">${icon(isGlobal ? 'globe' : 'filter', 14)} ${esc(scopeLabel)}</span>
       <span class="viz-count">${rows.length} ${rows.length === 1 ? 'row' : 'rows'}</span>
     </div>
     <div class="viz-actions">
       ${jump ? `<a class="viz-jump-btn" href="${jump[1]}">${esc(jump[0])} ${icon('arrow-up-right', 14)}</a>` : ''}
-      ${rows.length && params.zone !== 'member' ? `<button type="button" class="export-csv-btn">${icon('download', 15)} Export CSV</button>` : ''}
+      ${rows.length ? `<button type="button" class="export-csv-btn">${icon('download', 15)} Export CSV</button>` : ''}
     </div>
   </div>`;
   if (!rows.length) {
@@ -975,6 +994,27 @@ function buildReportView(response, params, headers, cells) {
             `<div class="legend-chip"><i style="background:${PALETTE[i % PALETTE.length]}"></i><span>${esc(prettyLabel(r.cells[0]))}</span><strong>${esc(r.cells[1])}</strong></div>`,
         )
         .join('')}</div>
+    </div>`;
+  } else if (params.zone === 'member') {
+    const issued = sumCol(rows, 1);
+    const voided = sumCol(rows, 2);
+    const paidUsd = sumCol(rows, 3);
+    const activeRate = issued > 0 ? Math.round(((issued - voided) / issued) * 100) : 0;
+    const avgTicket = issued > 0 ? paidUsd / issued : 0;
+    chartBox = `<div class="viz-member-bento">
+      <div class="viz-card"><div class="viz-canvas-stage"><canvas class="report-canvas"></canvas></div></div>
+      <aside class="viz-insights-pane">
+        <h3>Key ratios</h3>
+        <ul class="viz-insights-list">
+          <li><span>Active ticket rate</span><strong>${activeRate}%</strong></li>
+          <li><span>Average paid per ticket</span><strong>${fmtUsd(avgTicket)}</strong></li>
+          <li><span>Pricing tiers tracked</span><strong>${rows.length}</strong></li>
+        </ul>
+        <div class="viz-insights-links">
+          <a class="btn-outline-link" href="#/member/attendees">Manage guests</a>
+          <a class="btn-outline-link" href="#/member/checkin">Open QR check-in</a>
+        </div>
+      </aside>
     </div>`;
   } else {
     chartBox = `<div class="viz-card"><div class="viz-canvas-stage"><canvas class="report-canvas"></canvas></div></div>`;

@@ -1,7 +1,7 @@
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
                 xmlns:ui="jakarta.faces.facelets">
     <template id="home-hero">
-        <section class="cc-intro" aria-label="Concordia">
+        <section class="cc-intro" id="hero-top" aria-label="Concordia">
             <div class="cc-art" aria-hidden="true">
                 <div class="cc-ring"></div>
                 <div class="cc-object">
@@ -9,12 +9,23 @@
                          fetchpriority="high" alt=""/>
                     <canvas></canvas>
                 </div>
+                <div class="cc-puddle"></div>
             </div>
             <div class="cc-intro-copy">
-                <h1>Come<br/><em>together.</em></h1>
-                <p>Discover events in Can Tho, bring your own ideas to life and earn rewards along the way.</p>
+                <h1>Come <em>Together</em><br/>in Can Tho</h1>
+                <p>Discover curated events across Can Tho, bring your own gatherings to life and earn coins &amp; rewards with every check-in.</p>
                 <div class="cc-start"></div>
+                <div class="hero-quick-links"></div>
             </div>
+            <nav class="hero-dots" aria-label="Home sections">
+                <button type="button" data-do="scroll" data-id="hero-top" aria-current="true" aria-label="Hero"></button>
+                <button type="button" data-do="scroll" data-id="highlights" aria-label="Featured events"></button>
+                <button type="button" data-do="scroll" data-id="city" aria-label="Browse categories"></button>
+                <button type="button" data-do="scroll" data-id="member-perks" aria-label="Member rewards"></button>
+            </nav>
+            <button type="button" class="hero-scroll-cue" data-do="scroll" data-id="highlights" aria-label="Scroll to featured events">
+                <span class="mouse-shell"><i class="mouse-wheel"></i></span>
+            </button>
         </section>
     </template>
     <template id="home-footer">

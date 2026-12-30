@@ -106,11 +106,11 @@ function portal(mode, challengeId, returnEvent) {
       ['create', 'create an event'],
     ]).get(destination) || (returnEvent === '@create' ? 'create an event' : '');
   const title = {
-    resetRequest: 'Forgot password?',
+    resetRequest: 'Reset password',
     resetConfirm: 'Set a new password',
     verifyOtp: 'Check your email',
-    register: 'Create your account',
-    login: 'Welcome back',
+    register: 'Create account',
+    login: 'Sign in',
   }[mode];
   const control = (title, name, type, placeholder, autocomplete, value = '', extra = '') => `
   <div class="account-row">
@@ -128,7 +128,7 @@ function portal(mode, challengeId, returnEvent) {
     'Password',
     registration ? 'password' : 'currentPassword',
     'password',
-    registration ? '8 to 128 characters' : 'Enter your password',
+    registration ? '8+ chars: upper, lower & number' : 'Enter your password',
     registration ? 'new-password' : 'current-password',
     '',
     recovery,
@@ -246,6 +246,14 @@ async function authenticate(form) {
   const output = $('.feedback', form);
 
   const op = form.dataset.form;
+  if (op === 'register') {
+    const pw = form.elements.password?.value || '';
+    if (pw.length < 8 || !/[A-Z]/.test(pw) || !/[a-z]/.test(pw) || !/[0-9]/.test(pw)) {
+      output.textContent =
+        'Password must be 8–128 characters and include uppercase, lowercase, and a number.';
+      return;
+    }
+  }
   const button = $('button[type=submit]', form);
   if (button.disabled) return;
   const originalLabel = button.textContent;
@@ -268,6 +276,23 @@ async function authenticate(form) {
     }
     if (op === 'register') {
       output.textContent = 'Verify your email before signing in.';
+      return;
+    }
+    if (response?.status === 'LOCKED') {
+      output.textContent =
+        'Your account has been locked by Platform Management.' +
+        (response.reason ? ' Reason: ' + response.reason : '');
+      return;
+    }
+    if (response?.status === 'CLOSED') {
+      output.textContent = 'This account has been permanently closed.';
+      return;
+    }
+    if (response?.status === 'INVALID') {
+      output.textContent =
+        op === 'verifyOtp'
+          ? 'Invalid or expired verification code. Try again.'
+          : 'Incorrect username/email or password.';
       return;
     }
     if (response?.status !== 'AUTHENTICATED') throw new Error();
@@ -335,6 +360,17 @@ forms.resetRequest = async (f) => {
   }
 };
 forms.resetConfirm = async (f) => {
+  const np = f.elements.newPassword.value;
+  const cp = f.elements.confirmPassword?.value;
+  if (cp != null && np !== cp) {
+    $('.feedback', f).textContent = 'New password and confirmation do not match.';
+    return;
+  }
+  if (np.length < 8 || !/[A-Z]/.test(np) || !/[a-z]/.test(np) || !/[0-9]/.test(np)) {
+    $('.feedback', f).textContent =
+      'Password must be 8–128 characters and include uppercase, lowercase, and a number.';
+    return;
+  }
   const submit = $('button[type=submit]', f);
   if (submit.disabled) return;
   const originalLabel = submit.textContent;

@@ -77,4 +77,5 @@ export function canAppeal(r, now = Date.now()) {
   const at = Date.parse(r.ruledAt);
   return r.canAppeal === true && !r.appealed && at <= now && now < at + 48 * 3600000;
 }
-export const usd = (c) => (cents(c) ? '$' + (c / 100).toFixed(2) : 'Unavailable');
+const usdFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+export const usd = (c) => (cents(c) ? usdFmt.format(c / 100) : 'Unavailable');

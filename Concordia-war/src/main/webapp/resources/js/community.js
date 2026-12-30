@@ -1,6 +1,7 @@
 import { mountRewards, mountAchievements } from './rewards.js';
 import { accountControl, signedIn, roleHome, isStaff, roleLabel, authTab } from './auth.js';
 import { loadTickets, cachedTicketsHtml } from './admission.js';
+import { peekProfile } from './home-sections.js';
 
 import { showDrafts } from './drafts.js';
 import { monthCounts, calendarPicks, savedEvents } from './discover.js';
@@ -32,48 +33,24 @@ export const pages = {
 };
 const memberGroups = [
   { key: 'calendar', title: 'My calendar', pages: ['tickets'] },
-  { key: 'events', title: 'My events', pages: ['events'] },
+  { key: 'events', title: 'My events', pages: ['events', 'attendees', 'checkin', 'hostReports'] },
   { key: 'studio', title: 'Create Event', pages: ['create'] },
-  { key: 'rewards', title: 'Rewards', pages: ['games'] },
+  { key: 'rewards', title: 'Rewards', pages: ['games', 'store', 'achievements'] },
   {
     key: 'account',
     title: 'My account',
-    pages: [
-      'profile',
-      'favorites',
-      'store',
-      'achievements',
-      'attendees',
-      'checkin',
-      'hostReports',
-      'wallet',
-      'notifications',
-      'disputes',
-      'settings',
-    ],
+    pages: ['profile', 'wallet', 'favorites', 'notifications', 'disputes', 'settings'],
   },
 ];
 const topNavGroup = (page) => {
   if (page === 'tickets') return 'calendar';
-  if (page === 'events') return 'events';
+  if (['events', 'attendees', 'checkin', 'hostReports'].includes(page)) return 'events';
   if (page === 'create') return 'studio';
-  if (page === 'games') return 'rewards';
+  if (['games', 'store', 'achievements'].includes(page)) return 'rewards';
   return '';
 };
 const isAccountPage = (page) =>
-  [
-    'profile',
-    'favorites',
-    'store',
-    'achievements',
-    'attendees',
-    'checkin',
-    'hostReports',
-    'wallet',
-    'notifications',
-    'disputes',
-    'settings',
-  ].includes(page);
+  ['profile', 'favorites', 'wallet', 'notifications', 'disputes', 'settings'].includes(page);
 const pageIcons = {
   tickets: 'ticket',
   create: 'plus',
@@ -118,17 +95,12 @@ export function memberBar(page, guest = false) {
         ? `<span class="staff-preview-pill" title="Read-only preview of public pages">${icon('eye', 14)}<span>${esc(roleLabel())} · Read-only</span></span>${accountControl('staff-signout')}`
         : guest
           ? `<div class="account-actions" data-active="${authTab()}" role="group" aria-label="Account">${btn('Sign in', 'auth', 'login', 'login-link')}${btn('Sign up', 'auth', 'register', 'register-link')}</div>`
-          : `<details id="me" class="account-dropdown"><summary class="round account-avatar" aria-label="Profile and account" title="Profile &amp; account" ${isAccountPage(page) ? 'aria-current="page"' : ''}>${icon('user-round', 20)}</summary><div class="account-menu" role="menu">
+          : `<details id="me" class="account-dropdown"><summary class="round account-avatar" aria-label="Profile and account" title="Profile &amp; account" ${isAccountPage(page) ? 'aria-current="page"' : ''}>${peekProfile()?.avatarUrl ? `<img src="${esc(peekProfile().avatarUrl)}" alt="">` : icon('user-round', 20)}</summary><div class="account-menu" role="menu">
+        <div class="account-menu-head" id="menu-user-head"><strong>${esc(peekProfile()?.fullName || peekProfile()?.username || 'Member')}</strong><small>${peekProfile()?.username ? '@' + esc(peekProfile().username) : 'Concordia'}</small></div>
+        <hr class="account-menu-sep">
         ${link('profile', icon('user-round', 14) + '<span>Profile</span>', page === 'profile')}
-        ${link('favorites', icon('bookmark', 14) + '<span>Saved</span>', page === 'favorites')}
-        ${link('store', icon('gift', 14) + '<span>Redeem</span>', page === 'store')}
-        ${link('achievements', icon('medal', 14) + '<span>Achievements</span>', page === 'achievements')}
-        <hr class="account-menu-sep">
-        ${link('attendees', icon('users', 14) + '<span>Attendees</span>', page === 'attendees')}
-        ${link('checkin', icon('scan-line', 14) + '<span>QR check-in</span>', page === 'checkin')}
-        ${link('hostReports', icon('chart-column', 14) + '<span>Reports</span>', page === 'hostReports')}
-        <hr class="account-menu-sep">
         ${link('wallet', icon('wallet', 14) + '<span>My wallet</span>', page === 'wallet')}
+        ${link('favorites', icon('bookmark', 14) + '<span>Saved</span>', page === 'favorites')}
         ${link('notifications', icon('bell', 14) + '<span>Notifications</span>', page === 'notifications')}
         ${link('disputes', icon('life-buoy', 14) + '<span>My cases</span>', page === 'disputes')}
         <hr class="account-menu-sep">
@@ -197,9 +169,28 @@ function memberSubnavHtml(group, activeId) {
     <nav aria-label="${group.title}">${navLinksHtml(group, activeId)}</nav>
   </div>`;
 }
+function sectionSwitcherHtml(group, activeId) {
+  const labels = {
+    events: 'Events',
+    attendees: 'Attendees',
+    checkin: 'QR check-in',
+    hostReports: 'Reports',
+    games: 'Mini-games',
+    store: 'Redeem',
+    achievements: 'Achievements',
+  };
+  return `<nav class="seg-tabs section-switcher" aria-label="${group.title}">${group.pages
+    .map(
+      (k) =>
+        `<a href="#/member/${k}" ${activeId === k ? 'aria-current="page"' : ''}><span>${labels[k] || pages[k][0]}</span></a>`,
+    )
+    .join('')}</nav>`;
+}
 function memberHeaderCta(id) {
-  if (id === 'disputes') return btn(icon('plus', 15) + ' New request', 'openDisputeModal', '', 'primary');
-  if (id === 'wallet') return '<div id="wallet-header-actions" class="row"></div>';
+  const g = groupFor(id);
+  if (['events', 'rewards'].includes(g.key) && g.pages.length > 1) return sectionSwitcherHtml(g, id);
+  if (id === 'disputes') return btn('New request', 'openDisputeModal', '', 'primary');
+  if (id === 'favorites') return btn('Export calendar', 'exportSaved', '', 'outline');
   return '';
 }
 function memberBodyHtml(id) {
@@ -244,7 +235,8 @@ document.addEventListener('ticketperiod', ({ detail }) => {
   }
 });
 let month = new Date(today.getFullYear(), today.getMonth(), 1),
-  day = null;
+  day = null,
+  ticketScope = 'UPCOMING';
 function monthView() {
   const y = month.getFullYear(),
     m = month.getMonth(),
@@ -256,31 +248,70 @@ function schedule(id) {
   const hosting = id === 'events';
   const selected = day && new Date(month.getFullYear(), month.getMonth(), day);
   const date = selected && selected.toLocaleDateString('sv-SE');
-  const canExplore = !hosting && date && date >= calendarDate().toLocaleDateString('sv-SE');
-  const next = canExplore
-    ? btn(
-        'Find events on ' + selected.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        'findOnDate',
-        date,
-        'new-event',
-      )
-    : link(hosting ? 'create' : 'discover', hosting ? 'Create event' : 'Explore events', false, 'new-event');
   if (hosting)
     return `<div class="host-desk">
-    <div class="host-top-grid">
-      <section class="panel"><h2>Paid Host verification</h2><div id="host-verification" role="status"><div class="cc-skel-stack"><span class="cc-skel" style="width:68%;height:18px"></span><span class="cc-skel" style="width:142px;height:40px;border-radius:12px"></span></div></div></section>
-      <section class="panel"><h2>Drafts on this device</h2><div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div></section>
+    <div class="host-command-bar panel">
+      <div class="host-command-left">
+        <span class="host-command-label">Paid Host</span>
+        <div id="host-verification" role="status"><span class="cc-skel" style="width:160px;height:24px;border-radius:99px"></span></div>
+      </div>
+      <div class="host-command-right">
+        <a class="host-create-cta" href="#/member/create">New event</a>
+      </div>
     </div>
-    <section class="panel"><h2>Hosted events</h2><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>
+    <section class="panel host-events-panel"><div class="panel-head-row"><h2>Hosted events</h2></div><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>
+    <section class="panel host-drafts-panel"><div class="panel-head-row"><h2>Saved drafts <span class="tab-count" id="drafts-count"></span></h2>${btn('New draft', 'loadDraft', 'new', 'outline tool-mini-btn')}</div><div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div></section>
     </div>`;
-  const period = date || month.getFullYear() + '-' + String(month.getMonth() + 1).padStart(2, '0');
-  return `<div class="agenda agenda-workspace">
-  <div class="plans panel"><div class="between"><h2 id="dateTitle">${day ? new Date(month.getFullYear(), month.getMonth(), day || 1).toLocaleDateString('en-US', { month: 'long', day: day ? 'numeric' : undefined, year: 'numeric' }) : 'Scheduled passes'}</h2></div>
-  ${`<div id="my-tickets" role="status" data-date="${period}">${cachedTicketsHtml(period)}</div>`}
-  ${calendarPicks(period)}</div>
-  <section class="calendar panel">${monthView()}<div class="cal-foot"><small class="date-key"><b></b> Public event count</small>${btn('Today', 'today', '', 'plain cal-today')}</div></section>
+  const period =
+    ticketScope === 'UPCOMING' && !day
+      ? 'UPCOMING'
+      : date || month.getFullYear() + '-' + String(month.getMonth() + 1).padStart(2, '0');
+  const monthLabel = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const titleLabel =
+    period === 'UPCOMING'
+      ? 'Upcoming passes'
+      : day
+        ? new Date(month.getFullYear(), month.getMonth(), day || 1).toLocaleDateString('en-US', {
+            month: 'long',
+            day: 'numeric',
+            year: 'numeric',
+          })
+        : 'Monthly passes';
+  const monthStepper =
+    period !== 'UPCOMING'
+      ? `<div class="ticket-month-nav" role="group" aria-label="Choose month">
+          ${ib('chevron-left', 'Previous month', 'month', -1, 'month-step')}
+          <span class="ticket-month-label">${esc(monthLabel)}</span>
+          ${ib('chevron-right', 'Next month', 'month', 1, 'month-step')}
+          ${btn('Today', 'today', '', 'outline month-today')}
+        </div>`
+      : '';
+  return `<div class="agenda tickets-workspace">
+    <div class="tickets-toolbar">
+      <div class="tickets-toolbar-left">
+        <h2 id="dateTitle">${esc(titleLabel)}</h2>
+        ${monthStepper}
+      </div>
+      <div class="tickets-toolbar-right">
+        <div class="smart-search ticket-quick-search">${icon('search', 14)}<input type="search" name="ticketSearch" aria-label="Filter passes" placeholder="Filter passes"></div>
+        <div class="seg-tabs ticket-scope-tabs" role="tablist" aria-label="Ticket period">
+          ${btn('Upcoming', 'ticketScope', 'UPCOMING', '', `role="tab" aria-selected="${period === 'UPCOMING'}"`)}
+          ${btn('By month', 'ticketScope', 'MONTH', '', `role="tab" aria-selected="${period !== 'UPCOMING'}"`)}
+        </div>
+      </div>
+    </div>
+    <div id="my-tickets" role="status" data-date="${period}">${cachedTicketsHtml(period)}</div>
   </div>`;
 }
+document.addEventListener('input', (e) => {
+  if (e.target.name !== 'ticketSearch') return;
+  const q = e.target.value.trim().toLowerCase();
+  const root = $('#my-tickets');
+  if (!root) return;
+  for (const card of $$('.pass-stack .pass-card', root)) {
+    card.hidden = !!q && !(card.dataset.search || card.textContent.toLowerCase()).includes(q);
+  }
+});
 function redrawCalendar() {
   const id = location.hash.split('/').pop();
   const previous = document.activeElement;
@@ -297,20 +328,77 @@ function redrawCalendar() {
       ?.focus({ preventScroll: true });
   }
 }
+actions.ticketScope = (mode) => {
+  ticketScope = mode === 'UPCOMING' ? 'UPCOMING' : 'MONTH';
+  if (ticketScope === 'UPCOMING') day = null;
+  redrawCalendar();
+};
 actions.month = (i) => {
   day = null;
+  ticketScope = 'MONTH';
   month.setMonth(month.getMonth() + Number(i));
   redrawCalendar();
 };
 actions.today = () => {
   month = new Date(today.getFullYear(), today.getMonth(), 1);
   day = today.getDate();
+  ticketScope = 'MONTH';
   redrawCalendar();
 };
 actions.day = (i) => {
   day = day === +i ? null : +i;
+  ticketScope = day ? 'MONTH' : 'UPCOMING';
   redrawCalendar();
 };
+function compactHostActions(root) {
+  if (!root?.isConnected) return;
+  for (const box of $$('tbody .cell-actions', root)) {
+    if (box.dataset.compacted === '1') continue;
+    const buttons = [...box.querySelectorAll(':scope > button')];
+    if (buttons.length <= 3) {
+      box.dataset.compacted = '1';
+      continue;
+    }
+    box.dataset.compacted = '1';
+    // Keep up to 2 direct actions visible (prioritize Requests if present, plus Guests & Check-in)
+    const reqBtn = buttons.find((b) => b.dataset.do === 'viewRequests');
+    const guestsBtn = buttons.find((b) => b.dataset.id?.startsWith('attendees:'));
+    const checkinBtn = buttons.find((b) => b.dataset.id?.startsWith('checkin:'));
+    const visible = [];
+    if (guestsBtn) visible.push(guestsBtn);
+    if (reqBtn) visible.push(reqBtn);
+    else if (checkinBtn) visible.push(checkinBtn);
+    const overflow = buttons.filter((b) => !visible.includes(b));
+    if (!overflow.length) continue;
+    const details = document.createElement('details');
+    details.className = 'row-actions-menu';
+    details.innerHTML = `<summary class="outline tool-mini-btn" aria-label="More event actions">More ${icon('chevron-down', 13)}</summary><div class="row-actions-pop" role="menu"></div>`;
+    const pop = $('.row-actions-pop', details);
+    for (const b of overflow) {
+      b.classList.add('row-menu-item');
+      pop.append(b);
+    }
+    box.append(details);
+    paint();
+  }
+}
+document.addEventListener('click', (e) => {
+  for (const m of $$('.row-actions-menu[open]')) {
+    if (!m.contains(e.target) || e.target.closest('.row-actions-pop button')) m.open = false;
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') $$('.row-actions-menu[open]').forEach((m) => (m.open = false));
+});
+let hostObserver = null;
+function watchHostedTable() {
+  hostObserver?.disconnect();
+  const list = $('#hosted-list');
+  if (!list) return;
+  compactHostActions(list);
+  hostObserver = new MutationObserver(() => compactHostActions(list));
+  hostObserver.observe(list, { childList: true, subtree: true });
+}
 export function mountMember(id) {
   if (id !== 'discover' && !signedIn()) return;
   mountAccount(id);
@@ -319,6 +407,9 @@ export function mountMember(id) {
   if (id === 'achievements') mountAchievements();
   if (id === 'disputes' && $('#requests')) mountRequests();
   if (id === 'create' && $('[data-form=event]')) mountCreator();
-  if (id === 'events' && $('.draft-index')) showDrafts($('.draft-index'));
+  if (id === 'events') {
+    if ($('.draft-index')) showDrafts($('.draft-index'));
+    watchHostedTable();
+  }
   if (id === 'discover') mountLanding();
 }

@@ -1,5 +1,5 @@
 import { supportsRequests, retryCatalog } from './data.js';
-import { draftTools, draftId, setDraftId, readDraft } from './drafts.js';
+import { draftTools, draftId, setDraftId, readDraft, syncDraftCount } from './drafts.js';
 import { request, eventPayload } from './gateway.js';
 import { categoryField } from './categories.js';
 import {
@@ -60,6 +60,7 @@ export function creator() {
   const start = new Date();
   start.setUTCHours(start.getUTCHours() + 2, 0, 0, 0);
   const controls =
+    btn('Drafts', 'openDrafts', '', 'header-draft-btn', 'data-drafts-trigger') +
     btn(icon('sparkles', 14) + ' Create with AI', 'openEventAi', '', 'header-ai-btn') +
     btn('Save draft', 'saveDraft', '', 'header-draft-btn') +
     btn('Publish event', 'publishDirect', '', 'header-publish-btn');
@@ -230,6 +231,10 @@ actions.openEventAi = () => {
     if (ev.themeColor) f.themeColor.value = normalizeHexColor(ev.themeColor);
     if (ev.startDate) f.startDate.value = ev.startDate;
     if (ev.endDate) f.endDate.value = ev.endDate;
+    if (ev.saleStart && f.saleStart) f.saleStart.value = ev.saleStart;
+    if (ev.saleEnd && f.saleEnd) f.saleEnd.value = ev.saleEnd;
+    if (ev.checkinStart && f.checkinStart) f.checkinStart.value = ev.checkinStart;
+    if (ev.checkinEnd && f.checkinEnd) f.checkinEnd.value = ev.checkinEnd;
     if (ev.venue != null) f.venue.value = ev.venue;
     if (ev.venue) {
       geocodePlace(ev.venue).then((pos) => {
@@ -263,6 +268,16 @@ actions.openEventAi = () => {
       changes.pricingType(f.pricingType);
       if (Number(ev.pricingType) === 1 && ev.ticketPrice != null) {
         f.ticketPrice.value = String(ev.ticketPrice);
+      }
+      if (
+        Number(ev.pricingType) === 1 &&
+        (formEl.dataset.eligible !== 'true' || formEl.dataset.restricted === 'true')
+      ) {
+        markFieldError(
+          formEl,
+          f.pricingType,
+          'Paid events require Verified Paid Host status. Switch to Free or verify your host account in My events.',
+        );
       }
     }
     if (ev.coverUrl) {
@@ -453,13 +468,21 @@ export function mountCreator() {
       '1h before – Event end',
     );
   }
-  f.title.form.addEventListener('input', () => {
+  f.title.form.addEventListener('input', (e) => {
     delete f.title.form.dataset.submissionId;
+    if (e.target?.classList?.contains('is-invalid')) {
+      e.target.classList.remove('is-invalid');
+      e.target.closest('label')?.querySelector('.field-error-msg')?.remove();
+    }
     const status = $('.draft-status');
     if (status) status.textContent = 'Unsaved changes on this device';
     update();
   });
-  f.title.form.addEventListener('change', () => {
+  f.title.form.addEventListener('change', (e) => {
+    if (e.target?.classList?.contains('is-invalid')) {
+      e.target.classList.remove('is-invalid');
+      e.target.closest('label')?.querySelector('.field-error-msg')?.remove();
+    }
     update();
   });
   f.startDate.oninput = () => {
@@ -491,6 +514,7 @@ export function mountCreator() {
     if (status) status.textContent = 'Unsaved changes on this device';
   });
   update();
+  syncDraftCount();
 }
 let customSelectListenersBound = false;
 function mountCustomSelects(root) {
@@ -625,6 +649,7 @@ actions.loadDraft = async (id, button) => {
     const record = id === 'new' ? null : await readDraft(id);
     if (!button.isConnected) return;
     if (id !== 'new' && !record) return toast('Draft no longer available.');
+    if (button.closest('dialog')) close();
     openEditor(record);
   } catch {
     toast('Unable to open this draft.');
@@ -645,7 +670,7 @@ function openEditor(record) {
   if (form) form.remove();
   if (old?.startsWith('blob:')) URL.revokeObjectURL(old);
   saved = data ? { values, src, id: record.id } : undefined;
-  setDraftId(record?.id);
+  setDraftId(record?.id, data?.title);
   if (form) actions.render();
   else
     actions.navigate(data?.revisionId ? 'host/edit/' + encodeURIComponent(data.revisionId) : 'member/create');
@@ -801,22 +826,58 @@ forms.event = (form) => {
     }
   };
 };
+function clearFieldErrors(form) {
+  if (!form) return;
+  form.querySelectorAll('.is-invalid').forEach((el) => el.classList.remove('is-invalid'));
+  form.querySelectorAll('.field-error-msg').forEach((el) => el.remove());
+}
+function markFieldError(form, fieldEl, msg) {
+  clearFieldErrors(form);
+  if (fieldEl) {
+    fieldEl.classList.add('is-invalid');
+    const host = fieldEl.closest('label') || fieldEl.parentElement;
+    if (host) {
+      const note = document.createElement('small');
+      note.className = 'field-error-msg';
+      note.textContent = msg;
+      host.append(note);
+    }
+    fieldEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    fieldEl.focus?.({ preventScroll: true });
+  }
+  const fb = $('.feedback', form);
+  if (fb) fb.textContent = msg;
+  toast(msg);
+}
 actions.publishDirect = async (_, button) => {
   const form = $('[data-form=event]');
-  if (!form || button.disabled || !form.reportValidity()) return;
+  if (!form || button.disabled) return;
+  clearFieldErrors(form);
+  if (!form.checkValidity()) {
+    const firstBad = form.querySelector(':invalid');
+    markFieldError(
+      form,
+      firstBad,
+      firstBad?.validationMessage || 'Please complete the highlighted field.',
+    );
+    return;
+  }
   const body = eventPayload(form);
   const event = JSON.parse(body.get('event'));
   const fields = form.elements;
-  const fail = (msg) => {
-    const fb = $('.feedback', form);
-    if (fb) fb.textContent = msg;
-    toast(msg);
-  };
+  if (event.endDate <= event.startDate) {
+    markFieldError(form, fields.endDate, 'Event end time must be after start time.');
+    return;
+  }
   if (
     event.ticketPrice > 0 &&
     (form.dataset.eligible !== 'true' || form.dataset.restricted === 'true')
   ) {
-    fail('Sales unavailable. Check host verification and restrictions or save a draft.');
+    markFieldError(
+      form,
+      fields.pricingType,
+      'Paid events require Verified Paid Host status. Switch to Free or verify your host account in My events.',
+    );
     return;
   }
   if (
@@ -825,16 +886,23 @@ actions.publishDirect = async (_, button) => {
     (+fields.ticketPrice.value !== Number(saved?.values.get('ticketPrice')) ||
       fields.pricingType.value !== saved?.values.get('pricingType'))
   ) {
-    fail('The price is locked after the first sale.');
+    markFieldError(form, fields.ticketPrice, 'The price is locked after the first sale.');
     return;
   }
-  if (
-    (event.saleStart && event.saleEnd && event.saleStart >= event.saleEnd) ||
-    (event.checkinStart && event.checkinEnd && event.checkinStart >= event.checkinEnd) ||
-    event.checkinEnd > event.endDate ||
-    event.saleEnd > event.endDate
-  ) {
-    fail('Check the opening and closing times. Windows must close by the end of the event.');
+  if (event.saleStart && event.saleEnd && event.saleStart >= event.saleEnd) {
+    markFieldError(form, fields.saleEnd, 'Sale closes must be after Sale opens.');
+    return;
+  }
+  if (event.saleEnd && event.saleEnd > event.endDate) {
+    markFieldError(form, fields.saleEnd, 'Sale closes cannot be after the event ends.');
+    return;
+  }
+  if (event.checkinStart && event.checkinEnd && event.checkinStart >= event.checkinEnd) {
+    markFieldError(form, fields.checkinEnd, 'Admission closes must be after Doors open.');
+    return;
+  }
+  if (event.checkinEnd && event.checkinEnd > event.endDate) {
+    markFieldError(form, fields.checkinEnd, 'Admission closes cannot be after the event ends.');
     return;
   }
   button.disabled = true;

@@ -40,10 +40,17 @@ final class Identity {
     }
 
     static String password(String raw, String old) throws Exception {
-        check(raw.length() <= 128);
+        if (raw == null || raw.length() > 128)
+            throw new Unavailable("Password must be 8–128 characters.");
         var salt = new byte[16];
         if (old == null) {
-            check(raw.length() >= 8);
+            if (raw.length() < 8
+                    || !raw.matches(".*[A-Z].*")
+                    || !raw.matches(".*[a-z].*")
+                    || !raw.matches(".*[0-9].*"))
+                throw new Unavailable(
+                        "Password must be 8–128 characters and include uppercase, lowercase, and a"
+                                + " number.");
             RANDOM.nextBytes(salt);
         } else salt = Base64.getUrlDecoder().decode(old.split(":")[1]);
         var spec = new PBEKeySpec(raw.toCharArray(), salt, 600000, 256);
@@ -105,6 +112,21 @@ final class Identity {
             cachedConfig = p;
             return p;
         }
+    }
+
+    static void mailInvite(String to, String username, String tempPassword) throws Exception {
+        deliver(
+                to,
+                "Your Concordia Moderator invitation",
+                "You have been invited as a Concordia Moderator.\n\n"
+                        + "Username: "
+                        + username
+                        + "\nEmail: "
+                        + to
+                        + "\nTemporary password: "
+                        + tempPassword
+                        + "\n\nSign in on Concordia with these details and enter the 6-digit"
+                        + " verification code sent to your email to activate your account.");
     }
 
     static void mail(String to, String code) throws Exception {
@@ -314,7 +336,13 @@ final class Identity {
         check(op.equals("auth.login"));
         if (user.isEmpty() || !matches(db.raw("currentPassword"), user.getString("hash")))
             return status("INVALID");
-        if (user.getString("state").equals("PENDING")
+        String st = user.getString("state", "");
+        if ("LOCKED".equals(st)) {
+            var flag = db.one("SELECT FlagReason reason FROM Users WHERE UserID=?", user.getInt("id"));
+            return json("status", "LOCKED", "reason", str(flag, "reason"));
+        }
+        if ("CLOSED".equals(st)) return status("CLOSED");
+        if (st.equals("PENDING")
                 || usable(user) && !role(user).equals("MEMBER"))
             return send(db, user, "LOGIN", user.getString("email"), "");
         return session(user, true);

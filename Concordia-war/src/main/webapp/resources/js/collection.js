@@ -7,6 +7,7 @@ export function replaceFavorites(rows) {
 }
 const read = () => new Set(notes.keys());
 export const bookmarked = (id) => read().has(String(id));
+export const savedNote = (id) => notes.get(String(id)) || null;
 export function bookmark(event) {
   if (isStaff()) return '';
   const saved = bookmarked(event.id);

@@ -9,12 +9,34 @@ import jakarta.json.*;
 
 import java.sql.SQLException;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import javax.sql.DataSource;
 
 /** JTA boundary. No client-supplied user ID or role is trusted. */
 @Stateless
 public class QtApplication {
+    private record CachedUser(JsonObject user, long expiresAt) {}
+    private static final ConcurrentHashMap<String, CachedUser> USER_CACHE =
+            new ConcurrentHashMap<>();
+    private static final Set<String> READ_OPS =
+            Set.of(
+                    "auth.session",
+                    "catalog.list",
+                    "profile.get",
+                    "wallet.summary",
+                    "records.list",
+                    "notifications.list",
+                    "notifications.preferences",
+                    "rewards.inventory",
+                    "tickets.list",
+                    "support.list",
+                    "hosting.events",
+                    "hosting.attendees",
+                    "moderation.events",
+                    "policies.get",
+                    "maps.config");
+
     @Resource(lookup = "jdbc/ConcordiaDB")
     private DataSource source;
 
@@ -31,13 +53,26 @@ public class QtApplication {
                         .contains(op);
         try (var c = Db.azure(source)) {
             var anon = new Db(c, data, 0, "");
-            var u =
-                    id == 0
-                            ? JsonValue.EMPTY_JSON_OBJECT
-                            : anon.one(
+            JsonObject u = JsonValue.EMPTY_JSON_OBJECT;
+            if (id != 0 && stamp != null && !stamp.isEmpty()) {
+                String cacheKey = id + ":" + stamp;
+                long now = System.currentTimeMillis();
+                var hit = READ_OPS.contains(op) ? USER_CACHE.get(cacheKey) : null;
+                if (hit != null && hit.expiresAt() > now) {
+                    u = hit.user();
+                } else {
+                    var loaded =
+                            anon.one(
                                     "SELECT " + Identity.FIELDS + " FROM Users WHERE UserID=?", id);
-            if (!Identity.usable(u) || !Identity.stamp(u).equals(stamp))
-                u = JsonValue.EMPTY_JSON_OBJECT;
+                    if (Identity.usable(loaded) && Identity.stamp(loaded).equals(stamp)) {
+                        u = loaded;
+                        USER_CACHE.put(cacheKey, new CachedUser(loaded, now + 5000L));
+                    } else {
+                        USER_CACHE.remove(cacheKey);
+                    }
+                }
+            }
+            if (!READ_OPS.contains(op)) USER_CACHE.clear();
             var db = u.isEmpty() ? anon : new Db(c, data, id, Identity.role(u));
             if (op.startsWith("auth.")) return Identity.auth(db, op, u);
             if (op.equals("catalog.list")) return Events.catalog(db);

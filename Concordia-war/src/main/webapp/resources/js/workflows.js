@@ -66,9 +66,33 @@ const saved = (status, message) => (r, f) => {
   }
   toast(message);
 };
+bind(
+  'moderator',
+  'accounts.invite',
+  (r, f) => {
+    if (r?.status !== 'INVITED') throw new Error();
+    f.closest('dialog')?.close();
+    document.dispatchEvent(new Event('recordschange'));
+    mountRecords();
+    const copyText = `Email: ${r.email}\nUsername: ${r.username}\nTemporary password: ${r.tempPassword}\nSign in at Concordia and confirm the 6-digit email OTP.`;
+    const d = modal(
+      'Moderator invited',
+      `<p style="margin:0 0 10px">An invitation email has been sent to <strong>${esc(r.email)}</strong>. They can sign in right away using these credentials + email 2FA code:</p>
+       <pre class="inspect-text-pre" style="margin:0 0 12px">${esc(copyText)}</pre>
+       <div class="row" style="justify-content:flex-end;gap:8px">${btn('Copy credentials', 'copyModCreds', '', 'primary')}</div>`,
+    );
+    $('[data-do=copyModCreds]', d).onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(copyText);
+        toast('Credentials copied.');
+      } catch {
+        toast('Could not copy automatically.');
+      }
+    };
+  },
+);
 for (const [name, op, status, message] of [
   ['profile', 'profile.update', 'SAVED', 'Profile updated.'],
-  ['moderator', 'accounts.invite', 'INVITED', 'Moderator invitation sent.'],
   ['policies', 'policies.save', 'SAVED', 'Policies saved.'],
   ['achievement', 'milestones.save', 'SAVED', 'Milestone saved.'],
   ['voucher', 'offers.create', 'CREATED', 'Offer created.'],
@@ -207,7 +231,14 @@ bind(
       ),
     );
   },
-  (f) => ({ currentPassword: f.elements.currentPassword.value, newPassword: f.elements.newPassword.value }),
+  (f) => {
+    const np = f.elements.newPassword.value;
+    const cp = f.elements.confirmPassword?.value;
+    if (cp != null && np !== cp) throw Error('New password and confirmation do not match.');
+    if (np.length < 8 || !/[A-Z]/.test(np) || !/[a-z]/.test(np) || !/[0-9]/.test(np))
+      throw Error('Password must be 8–128 characters and include uppercase, lowercase, and a number.');
+    return { currentPassword: f.elements.currentPassword.value, newPassword: np };
+  },
 );
 bind('changeOtp', 'profile.passwordConfirm', (r) => {
   if (r.status !== 'UPDATED') throw Error();

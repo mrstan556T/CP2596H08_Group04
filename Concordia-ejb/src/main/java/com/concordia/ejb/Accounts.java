@@ -10,6 +10,73 @@ import java.util.*;
 
 /** Account changes, saved items, notification settings and member cases. */
 final class Accounts {
+    static JsonArray closureBlockers(Db d) throws Exception {
+        var list = Json.createArrayBuilder();
+        var u =
+                d.one(
+                        "SELECT Role role,WalletAvailable avail,WalletEscrow escrow,"
+                                + "WalletPendingPayout pending,CoinDebt debt FROM Users WHERE"
+                                + " UserID=?",
+                        d.uid);
+        if (u.isEmpty() || !"MEMBER".equals(u.getString("role", ""))) {
+            list.add("Only Member accounts can be closed here.");
+            return list.build();
+        }
+        var avail = Booking.money(u, "avail");
+        if (avail.signum() > 0)
+            list.add(
+                    "Wallet still has $"
+                            + avail.toPlainString()
+                            + " available. Withdraw or use it to $0.00 first.");
+        var escrow = Booking.money(u, "escrow");
+        if (escrow.signum() > 0)
+            list.add(
+                    "You still have $"
+                            + escrow.toPlainString()
+                            + " held in Escrow awaiting release.");
+        var pending = Booking.money(u, "pending");
+        if (pending.signum() > 0)
+            list.add(
+                    "You have $"
+                            + pending.toPlainString()
+                            + " in pending payouts awaiting reconciliation.");
+        if (u.getInt("debt", 0) > 0)
+            list.add("You have an outstanding coin balance adjustment to resolve.");
+        if (!d.one(
+                        "SELECT TOP 1 1 x FROM MoneyOperations m JOIN Tickets t ON"
+                                + " t.TicketID=m.TicketID JOIN Bookings b ON"
+                                + " b.BookingID=t.BookingID WHERE b.BuyerID=? AND"
+                                + " m.Status='PENDING'",
+                        d.uid)
+                .isEmpty()) list.add("You have a pending ticket refund being processed.");
+        if (!d.one(
+                        "SELECT TOP 1 1 x FROM Tickets t JOIN Events e ON e.EventID=t.EventID JOIN"
+                            + " Bookings b ON b.BookingID=t.BookingID WHERE (t.AttendeeID=? OR"
+                            + " b.BuyerID=?) AND t.AdmissionStatus<>'VOID' AND"
+                            + " (e.Lifecycle<>'COMPLETED' OR e.ClaimDeadline>GETUTCDATE())",
+                        d.uid,
+                        d.uid)
+                .isEmpty())
+            list.add("You have active or recently completed tickets still in the claim window.");
+        if (!d.one(
+                        "SELECT TOP 1 1 x FROM Events WHERE HostID=? AND Lifecycle NOT IN"
+                                + " ('CANCELLED','COMPLETED')",
+                        d.uid)
+                .isEmpty())
+            list.add("You have active hosted events. Cancel or complete them first.");
+        if (!d.one(
+                        "SELECT TOP 1 1 x FROM Disputes WHERE (ReporterID=? OR TargetUserID=?) AND"
+                            + " (AppealDeadline>SYSUTCDATETIME() OR Status NOT IN"
+                            + " ('RULED','RESOLVED_REFUND','RESOLVED_PENALTY','REJECTED') OR"
+                            + " (Status='RESOLVED_REFUND' AND EXISTS(SELECT 1 FROM Tickets t WHERE"
+                            + " t.TicketID=Disputes.TicketID AND t.RefundAmount<t.ActualPaid)))",
+                        d.uid,
+                        d.uid)
+                .isEmpty())
+            list.add("You have open support cases or active appeal windows.");
+        return list.build();
+    }
+
     static boolean clear(Db d) throws Exception {
         return d.one(
                         """
@@ -101,23 +168,42 @@ FROM Disputes d WHERE d.DisputeID=? AND ((?='ADMIN' AND d.Status IN ('ESCALATED'
             case "accounts.invite":
                 d.allow("ADMIN");
                 String address = d.required("email", 100).toLowerCase(Locale.ROOT);
+                String modUsername = d.s("username");
                 check(
                         address.matches("[a-zA-Z0-9._+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]+")
-                                && d.s("username").matches("[a-zA-Z0-9_.-]{3,50}"));
+                                && modUsername.matches("[a-zA-Z0-9_.-]{3,50}"));
+                if (!d.one(
+                                "SELECT TOP 1 UserID id FROM Users WHERE Email=? OR Username=?",
+                                address,
+                                modUsername)
+                        .isEmpty())
+                    throw new Unavailable("An account with this email or username already exists.");
+                String tempPassword =
+                        "Mod-"
+                                + UUID.randomUUID().toString().replace("-", "").substring(0, 6)
+                                + "9a";
                 int staff =
                         d.one(
                                         "INSERT"
                                             + " Users(Username,Email,FullName,Role,PasswordHash,AccountStatus)"
                                             + " OUTPUT INSERTED.UserID id"
                                             + " VALUES(?,?,?,'MODERATOR',?,'PENDING')",
-                                        d.s("username"),
+                                        modUsername,
                                         address,
                                         d.required("fullName", 100),
-                                        Identity.password(UUID.randomUUID().toString(), null))
+                                        Identity.password(tempPassword, null))
                                 .getInt("id");
-                Identity.mail(address, null);
+                Identity.mailInvite(address, modUsername, tempPassword);
                 d.audit("INVITE", "Users", staff);
-                return status("INVITED");
+                return json(
+                        "status",
+                        "INVITED",
+                        "email",
+                        address,
+                        "username",
+                        modUsername,
+                        "tempPassword",
+                        tempPassword);
             case "reviews.decide":
                 check(d.s("comment").length() <= 500);
                 int rid = d.id("id");
@@ -193,7 +279,8 @@ CONVERT(bit,IIF(AccountStatus='RESTRICTED',1,0)) restricted FROM Users WHERE Use
                         uid);
                 return status("SAVED");
             case "profile.passwordChallenge":
-                check(Identity.matches(d.raw("currentPassword"), user.getString("hash")));
+                if (!Identity.matches(d.raw("currentPassword"), user.getString("hash")))
+                    throw new Unavailable("Current password is incorrect.");
                 return Identity.send(
                         d,
                         user,
@@ -201,22 +288,34 @@ CONVERT(bit,IIF(AccountStatus='RESTRICTED',1,0)) restricted FROM Users WHERE Use
                         user.getString("email"),
                         json("hash", Identity.password(d.raw("newPassword"), null)).toString());
             case "profile.contactChallenge":
-                check(Identity.matches(d.raw("currentPassword"), user.getString("hash")));
+                if (!Identity.matches(d.raw("currentPassword"), user.getString("hash")))
+                    throw new Unavailable("Current password is incorrect.");
                 String email =
                         d.s("email").isBlank()
                                 ? user.getString("email")
                                 : d.required("email", 100).toLowerCase(Locale.ROOT);
-                check(
-                        email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[a-zA-Z]{2,}")
-                                && d.s("phone").matches("[+0-9 ]{0,20}"));
+                String phoneVal = d.s("phone");
+                if (!phoneVal.matches("[+0-9 ]{8,20}"))
+                    throw new Unavailable("Phone number must be 8–20 digits (optional + and spaces).");
+                check(email.matches("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[a-zA-Z]{2,}"));
                 return Identity.send(
                         d,
                         user,
                         "CONTACT",
                         email,
-                        json("email", email, "phone", d.s("phone")).toString());
+                        json("email", email, "phone", phoneVal).toString());
             case "profile.closureCheck":
-                return json("eligible", clear(d));
+                var blockers = closureBlockers(d);
+                boolean ok = blockers.isEmpty() && clear(d);
+                return json(
+                        "eligible",
+                        ok,
+                        "reasons",
+                        blockers,
+                        "reason",
+                        blockers.isEmpty()
+                                ? (ok ? "" : "Resolve all outstanding obligations first.")
+                                : blockers.getString(0));
             case "profile.closureChallenge":
                 check(clear(d));
                 return Identity.send(d, user, "CLOSE", user.getString("email"), "");

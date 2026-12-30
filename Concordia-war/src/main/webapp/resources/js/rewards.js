@@ -1,5 +1,6 @@
 import { request } from './gateway.js';
 import { getCachedRewards, peekRewards } from './home-sections.js';
+import { celebrate, mountLottieSuccess, animateView } from './motion.js';
 import { icon, actions, btn, $, modal, esc, table, paint, toast, field, changes, empty } from './ui.js';
 
 let progressCache = null;
@@ -18,9 +19,10 @@ actions.attendance = async (_, b) => {
     const result = await request('rewards.daily', {});
     if (!b.isConnected) return;
     if (result?.status === 'ALREADY_CLAIMED') b.textContent = 'Already claimed today';
-    else if (result?.status === 'CLAIMED' && units(result.coins))
-      b.textContent = 'Claimed ' + result.coins + ' coins';
-    else throw new Error();
+    else if (result?.status === 'CLAIMED' && units(result.coins)) {
+      b.textContent = 'Claimed +' + result.coins + ' coins';
+      celebrate(b);
+    } else throw new Error();
     document.dispatchEvent(new Event('rewardschange'));
   } catch {
     toast('Check-in not confirmed. Check your coin history.');
@@ -57,41 +59,99 @@ function renderRewards(root, r) {
   const offers = r.offers.filter(
     (o) => o.id && units(o.cost) && o.stock >= 0 && (!o.expiresAt || Date.parse(o.expiresAt) > Date.now()),
   );
-  root.innerHTML = `<div class="reward-summary"><h2><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</h2><a href="#/member/games">Earn more ${icon('arrow-right', 16)}</a></div>
+  const activeVouchers = r.vouchers.filter((v) => ['UNUSED', 'ON_HOLD'].includes(v.status)).length;
+  const offerFace = (o) => {
+    const m = String(o.name || '').match(/(\$\d+(?:\.\d+)?|\d+%)/);
+    if (m) return m[1] + ' OFF';
+    const t = String(o.terms || '').match(/(\d+(?:\.\d+)?)\s*(USD|points)/i);
+    if (t) return t[2].toLowerCase() === 'usd' ? `$${Number(t[1])} OFF` : `${Number(t[1])}% OFF`;
+    return o.type === 'HOST_FEE' ? 'HOST PERK' : 'TICKET PERK';
+  };
+  const claimableCount = offers.filter((o) => o.stock > 0 && o.cost <= r.balance).length;
+  root.innerHTML = `<div class="store-wallet-bar">
+    <div class="store-wallet-stat">
+      <span class="store-coin-icon">${icon('coins', 18)}</span>
+      <div><small>Available coins</small><strong><span data-coins>${r.balance.toLocaleString('en-US')}</span> coins</strong></div>
+    </div>
+    <div class="store-wallet-stat">
+      <div><small>Active vouchers</small><strong>${activeVouchers}</strong></div>
+    </div>
+    <div class="store-wallet-stat">
+      <div><small>Ready to claim</small><strong>${claimableCount} of ${offers.length}</strong></div>
+    </div>
+    <a class="btn-outline-link" href="#/member/games">Earn coins</a>
+  </div>
  <div class="offer-board">${
    offers
-     .map(
-       (o, i) => `<article class="redeem-card">
- <small>${icon('ticket', 18)} ${o.type === 'HOST_FEE' ? 'For organizers' : o.type === 'TICKET' ? 'For attendees' : 'Voucher'}</small>
- <h3>${esc(o.name)}</h3><p>${esc(o.terms)}</p>${offerWindow(o) ? `<small>${esc(offerWindow(o))}</small>` : ''}
- <div><strong>${o.cost} coins</strong>${o.stock === 0 ? 'Out of stock' : o.cost > r.balance ? `<a href="#/member/games">Earn ${o.cost - r.balance} more</a>` : btn('Redeem', 'redeemOffer', i, 'primary')}</div></article>`,
-     )
+     .map((o, i) => {
+       const canAfford = o.stock > 0 && o.cost <= r.balance;
+       const pct = o.cost > 0 ? Math.min(100, Math.round((r.balance / o.cost) * 100)) : 100;
+       const isHost = o.type === 'HOST_FEE';
+       const win = offerWindow(o);
+       return `<article class="redeem-card coupon-card" data-ready="${canAfford}">
+         <div class="coupon-ticket-band">
+           <div class="coupon-head">
+             <span class="coupon-role-chip">${isHost ? 'Organizers' : 'Attendees'}</span>
+             <span class="coupon-stock">${o.stock > 0 ? `${o.stock} left` : 'Out of stock'}</span>
+           </div>
+           <strong class="coupon-hero-value">${esc(offerFace(o))}</strong>
+         </div>
+         <div class="coupon-body">
+           <h2>${esc(o.name)}</h2>
+           <p class="coupon-terms">${esc(o.terms)}</p>
+           ${win ? `<p class="coupon-terms">${esc(win)}</p>` : ''}
+           ${
+             !canAfford && o.stock > 0
+               ? `<div class="coupon-progress"><div class="occ-bar"><i style="width:${pct}%"></i></div><small>${r.balance} / ${o.cost} coins · ${o.cost - r.balance} more needed</small></div>`
+               : canAfford
+                 ? `<div class="coupon-ready-note">Ready to redeem</div>`
+                 : ''
+           }
+           <div class="coupon-foot">
+             <strong class="coupon-cost">${o.cost.toLocaleString('en-US')} coins</strong>
+             ${o.stock === 0 ? '<span class="status-badge" data-tone="neutral">Out of stock</span>' : canAfford ? btn('Redeem', 'redeemOffer', i, 'primary') : `<a class="btn-outline-link" href="#/member/games">Earn coins</a>`}
+           </div>
+         </div>
+       </article>`;
+     })
      .join('') ||
    empty('No offers available right now', 'Earn coins in mini-games and check back when new vouchers go live.', 'gift')
  }</div>`;
   paint();
+  animateView(root);
   root
     .querySelectorAll('[data-do=redeemOffer]')
     .forEach((b) => (b.onclick = () => redeem(offers[b.dataset.id], r.balance)));
   const list = $('#voucher-list');
 
   const tone = (s) => (s === 'UNUSED' ? 'ok' : s === 'ON_HOLD' ? 'warn' : 'neutral');
+  const label = (s) =>
+    String(s || '')
+      .replaceAll('_', ' ')
+      .toLowerCase()
+      .replace(/^\w/, (c) => c.toUpperCase());
   const show = () => {
+    const sel = +($('#voucher-filter select')?.value || 0);
+    const filtered = r.vouchers.filter(
+      (v) => !sel || v.status === ['', 'UNUSED', 'ON_HOLD', 'USED', 'EXPIRED'][sel],
+    );
     list.innerHTML = table(
       ['Code', 'Offer', 'Use by', 'Status'],
-      r.vouchers
-        .filter(
-          (v) =>
-            !+$('#voucher-filter select').value ||
-            v.status === ['', 'UNUSED', 'ON_HOLD', 'USED', 'EXPIRED'][+$('#voucher-filter select').value],
-        )
-        .map((v) => [
-          esc(v.code),
-          esc(v.name),
-          esc(vnDateLabel(v.expiresAt) || '—'),
-          `<span class="status-badge" data-tone="${tone(v.status)}">${esc(v.status).replaceAll('_', ' ')}</span>`,
-        ]),
+      filtered.map((v) => [
+        `<div class="cell-expand-wrap"><code class="voucher-code">${esc(v.code.length > 18 ? v.code.slice(0, 14) + '…' : v.code)}</code><button type="button" class="cell-expand-btn" data-do="copyVoucher" data-id="${esc(v.code)}">Copy</button></div>`,
+        esc(v.name),
+        esc(vnDateLabel(v.expiresAt) || '—'),
+        `<span class="status-badge" data-tone="${tone(v.status)}">${esc(label(v.status))}</span>`,
+      ]),
+      empty(
+        sel ? 'No vouchers match this filter' : 'No vouchers yet',
+        sel
+          ? 'Switch to All statuses or clear your filter to see all redeemed vouchers.'
+          : 'Redeem coins in Available offers to claim ticket or host fee vouchers.',
+        'gift',
+      ),
     );
+    paint();
   };
   changes.voucherStatus = show;
   show();
@@ -115,6 +175,14 @@ export async function mountRewards(force = false) {
   }
 }
 actions.reloadRewards = () => mountRewards(true);
+actions.copyVoucher = async (code) => {
+  try {
+    await navigator.clipboard.writeText(code);
+    toast('Voucher code copied.');
+  } catch {
+    modal('Voucher code', `<input readonly value="${esc(code)}">`);
+  }
+};
 function redeem(o, balance) {
   const win = offerWindow(o);
   const d = modal(
@@ -140,7 +208,14 @@ function redeem(o, balance) {
       if (r?.status !== 'REDEEMED' || !r.code) throw new Error();
       document.dispatchEvent(new Event('rewardschange'));
       document.dispatchEvent(new Event('ledgerchange'));
-      if (d.open) $('.body', d).innerHTML = '<h3>Voucher issued</h3><strong>' + esc(r.code) + '</strong>';
+      celebrate(b);
+      if (d.open) {
+        $('.body', d).innerHTML =
+          '<div class="arc-result"><span class="lottie-check-slot" aria-hidden="true"></span><h3>Voucher issued</h3><strong>' +
+          esc(r.code) +
+          '</strong></div>';
+        mountLottieSuccess($('.lottie-check-slot', d));
+      }
     } catch {
       $('.feedback', d).textContent = 'Redemption unconfirmed. Check My vouchers before trying again.';
     }
@@ -172,10 +247,10 @@ actions.startGame = async (i, button) => {
       throw new Error();
     const grid = game === 'CROSSWORD' ? crossword(round.questions) : null;
     body.innerHTML =
-      '<form class="stack" method="post">' +
+      '<form class="stack game-play-form" method="post">' +
       (game === 'WHEEL' ? prizeWheel(round.segments) : grid ? grid.html : quiz(round.questions)) +
-      '<button class="primary" type="submit">' +
-      (game === 'WHEEL' ? 'Draw a prize' : 'Submit answers') +
+      '<button class="primary game-submit-btn" type="submit">' +
+      (game === 'WHEEL' ? 'Spin the wheel' : 'Submit answers') +
       '</button><p class="feedback" role="status"></p></form>';
     const f = $('form', d);
     if (game === 'TRIVIA') mountQuiz(f);
@@ -237,14 +312,15 @@ actions.startGame = async (i, button) => {
               round.segments[result.segmentIndex].basisPoints / 2) *
             0.036;
           await $('.prize-disc', d).animate(
-            [{ transform: 'rotate(0deg)' }, { transform: 'rotate(' + (1440 - angle) + 'deg)' }],
-            { duration: 1650, easing: 'cubic-bezier(.16,.63,.12,1)', fill: 'forwards' },
+            [{ transform: 'rotate(0deg)' }, { transform: 'rotate(' + (2160 - angle) + 'deg)' }],
+            { duration: 2400, easing: 'cubic-bezier(0.12, 0.85, 0.18, 1)', fill: 'forwards' },
           ).finished;
           if (!d.open) return;
         }
+        if (result.coins > 0) celebrate(body);
         body.innerHTML =
           '<div class="arc-result">' +
-          icon('coins', 34) +
+          '<span class="lottie-check-slot" aria-hidden="true"></span>' +
           '<h3>' +
           result.coins +
           ' coins earned</h3><p>' +
@@ -252,6 +328,7 @@ actions.startGame = async (i, button) => {
           '</p><a href="#/member/store">Browse rewards</a>' +
           btn('Back to games', 'close', '', 'primary') +
           '</div>';
+        mountLottieSuccess($('.lottie-check-slot', body));
         paint();
         $('button', body).focus();
       } catch {
@@ -381,7 +458,10 @@ function applyAchievements(root, rows) {
   if (!root?.isConnected) return;
   const statusSlot = $('#achievements-status', root);
   if (!Array.isArray(rows) || !rows.length) {
-    root.querySelectorAll('.milestone span').forEach((el) => (el.textContent = 'Not active yet'));
+    root.querySelectorAll('.milestone .ach-progress-text').forEach((el) => (el.textContent = 'Not active yet'));
+    if ($('#ach-rank-title', root)) $('#ach-rank-title', root).textContent = 'Attendance milestones';
+    if ($('#ach-unlocked-count', root)) $('#ach-unlocked-count', root).textContent = '0';
+    if ($('#ach-daily-bonus', root)) $('#ach-daily-bonus', root).textContent = '+0 / day';
     if (statusSlot) {
       statusSlot.innerHTML =
         '<p class="panel achievements-notice" role="status">Attendance milestones have not been published by moderators yet. Your check-ins will count here once tiers go live.</p>';
@@ -389,11 +469,18 @@ function applyAchievements(root, rows) {
     return;
   }
   if (statusSlot) statusSlot.innerHTML = '';
+  let unlockedTotal = 0;
+  let activeTotal = 0;
+  let bestBonus = 0;
+  let highestTier = '';
+  const rankOrder = ['Bronze', 'Silver', 'Gold', 'Diamond'];
   for (const item of root.querySelectorAll('.milestone')) {
     const r = rows.find(
       (row) => row.branch === item.dataset.branch && row.tier === item.querySelector('b').textContent,
     );
+    const labelEl = $('.ach-progress-text', item) || $('span', item);
     if (r && units(r.count) && units(r.target) && r.target > 0) {
+      activeTotal++;
       const meter = $('progress', item);
       meter.max = r.target;
       meter.value = Math.min(r.target, r.count);
@@ -401,16 +488,44 @@ function applyAchievements(root, rows) {
         const note = $('small', item);
         note.hidden = false;
         note.textContent =
-          r.rewardCoins + ' coins' + (units(r.bonus) ? ' · +' + r.bonus + ' daily game bonus' : '');
+          `+${r.rewardCoins} coins` + (units(r.bonus) ? ` · +${r.bonus}/day game bonus` : '');
       }
       const unlocked = r.earned || r.count >= r.target;
-      $('span', item).innerHTML = unlocked
-        ? `${r.count} / ${r.target} events <em class="status-badge" data-tone="ok">Unlocked</em>`
-        : `${r.count} / ${r.target} events`;
+      item.dataset.unlocked = String(unlocked);
+      if (unlocked) {
+        unlockedTotal++;
+        if (units(r.bonus)) bestBonus = Math.max(bestBonus, r.bonus);
+        if (rankOrder.indexOf(r.tier) > rankOrder.indexOf(highestTier)) highestTier = r.tier;
+      }
+      labelEl.innerHTML = unlocked
+        ? `<em class="status-badge" data-tone="ok">Unlocked</em>`
+        : `<strong>${r.count}</strong> / ${r.target} events`;
     } else {
-      $('span', item).textContent = 'Not active yet';
+      labelEl.textContent = 'Not active yet';
     }
   }
+  if ($('#ach-rank-title', root)) {
+    $('#ach-rank-title', root).textContent = highestTier
+      ? `${highestTier} Tier Member`
+      : 'Start your attendance journey';
+  }
+  const nextGoal = rows
+    .filter((r) => !r.earned && units(r.count) && units(r.target) && r.target > r.count)
+    .sort((a, b) => a.target - a.count - (b.target - b.count))[0];
+  if ($('#ach-rank-sub', root) && nextGoal) {
+    const need = nextGoal.target - nextGoal.count;
+    const branchLbl = String(nextGoal.branch || '').toLowerCase() === 'paid' ? 'paid' : 'free';
+    $('#ach-rank-sub', root).textContent =
+      `Next unlock: ${nextGoal.tier} (${branchLbl}) · ${need} more ${need === 1 ? 'event' : 'events'} for +${nextGoal.rewardCoins || 0} coins` +
+      (units(nextGoal.bonus) && nextGoal.bonus > 0 ? ` and +${nextGoal.bonus}/day game bonus.` : '.');
+  }
+  if ($('#ach-unlocked-count', root)) {
+    $('#ach-unlocked-count', root).textContent = `${unlockedTotal} / ${activeTotal}`;
+  }
+  if ($('#ach-daily-bonus', root)) {
+    $('#ach-daily-bonus', root).textContent = `+${bestBonus} / day`;
+  }
+  paint();
 }
 
 export async function mountAchievements() {

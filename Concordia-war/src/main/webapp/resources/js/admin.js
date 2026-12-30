@@ -31,7 +31,7 @@ export const cases = () =>
     '',
     `<div class="table-toolbar smart-bar" data-dirty="false">
       <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Search disputes" placeholder="Search event, type, or status…"></div>
-      <select name="disputeType" aria-label="Request type">${['All', 'Paid ticket refund', 'Report an attendee', 'Report an event', 'Service report'].map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select>
+      <select name="disputeType" data-local-filter="disputeType" aria-label="Request type">${['All', 'Paid ticket refund', 'Report an attendee', 'Report an event', 'Service report'].map((t, i) => `<option value="${i}">${t}</option>`).join('')}</select>
       ${btn(icon('x', 14) + ' Clear', 'clearToolbar', '', 'plain toolbar-reset')}
       <span class="toolbar-meta" data-row-count></span>
     </div>` +

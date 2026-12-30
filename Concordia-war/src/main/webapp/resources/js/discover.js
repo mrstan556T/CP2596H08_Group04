@@ -3,7 +3,7 @@ import { renderCmsReadOnly } from './cms.js';
 import { mountInlineMiniMap } from './map-picker.js';
 
 import { registration } from './admission.js';
-import { bookmark, bookmarked } from './collection.js';
+import { bookmark, bookmarked, savedNote } from './collection.js';
 import { $, $$, actions, ib, toast, btn, esc, icon, modal, paint, select } from './ui.js';
 import { catalog, pricing, catalogError, retryCatalog } from './data.js';
 
@@ -49,7 +49,7 @@ const ticket = (e) =>
     ? 'Admission not listed'
     : price(e)
       ? e.currency === 'USD'
-        ? 'USD ' + price(e).toFixed(2)
+        ? '$' + price(e).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : money.format(price(e))
       : 'Free';
 const online = (e) => e.format === 'ONLINE' || e.online === true;
@@ -57,7 +57,7 @@ const venue = (e) =>
   online(e) ? 'Online' : e.hideVenue ? 'Private location' : e.venue || 'Venue to be announced';
 const score = (e) => Number(e.trendingScore ?? e.recentBookings ?? 0);
 let entries = [],
-  pageSize = 9;
+  pageSize = 12;
 const defaults = { query: '', subject: '', cost: 0, when: 0, area: '', tab: 'featured', day: '' };
 let filters = { ...defaults };
 let jumpToDate = false;
@@ -66,6 +66,12 @@ actions.findOnDate = (day) => {
   if (jumpToDate) filters = { ...defaults, day, when: 5 };
   actions.navigate('member/discover');
 };
+export function searchCatalog(q) {
+  filters = { ...defaults, query: String(q || '').trim() };
+  pageSize = 12;
+  jumpToDate = true;
+  actions.navigate('member/discover');
+}
 
 function imageFor(e) {
   const src = String(e.bannerUrl || '');
@@ -77,16 +83,31 @@ function categoryLabel(e) {
   return `<span data-event-type="${e.index}">${esc(eventType(e)?.name ?? e.category ?? 'Uncategorized')}</span>`;
 }
 const symbols = {
-  festivals: 'party-popper',
+  festivals: 'sparkles',
   music: 'music-2',
   sports: 'trophy',
   exhibitions: 'gallery-horizontal',
   technology: 'laptop',
   networking: 'users',
+  community: 'users',
   wellness: 'heart-pulse',
   coffee: 'coffee',
-  crafts: 'scissors',
+  crafts: 'palette',
 };
+function symbolFor(c) {
+  if (!c) return 'shapes';
+  if (symbols[c.id]) return symbols[c.id];
+  const n = String(c.name || '').toLowerCase();
+  if (/well|yoga|health|fit/.test(n)) return 'heart-pulse';
+  if (/art|craft|clay|paint|design/.test(n)) return 'palette';
+  if (/communit|network|meetup|social/.test(n)) return 'users';
+  if (/tech|code|dev|ai|startup|game|esport/.test(n)) return 'laptop';
+  if (/coffee|food|culin|drink|tea/.test(n)) return 'coffee';
+  if (/music|concert|vinyl|band|dj/.test(n)) return 'music-2';
+  if (/sport|run|marathon|gym/.test(n)) return 'trophy';
+  if (/fest|party|show|expo|exhibit/.test(n)) return 'sparkles';
+  return 'shapes';
+}
 const available = (e) =>
   e.registrationOpen !== false && (e.remainingSeats == null || e.remainingSeats > 0 || e.waitlistEnabled);
 function categoryCounts() {
@@ -104,7 +125,7 @@ export function cityEdition(featured) {
     .map((c) => ({
       ...c,
       count: counts.get(c.id),
-      symbol: symbols[c.id] || 'shapes',
+      symbol: symbolFor(c),
       event: entries.findLast((e) => eventType(e)?.id === c.id && available(e)),
     }))
     .sort((a, b) => b.count - a.count)
@@ -118,31 +139,35 @@ export function cityEdition(featured) {
 }
 actions.cityCategory = (subject) => {
   filters = { ...defaults, subject };
-  pageSize = 9;
+  pageSize = 12;
   jumpToDate = true;
   actions.navigate('member/discover');
 };
 function categoryButtons() {
   const counts = categoryCounts();
-  return types()
-    .filter((c) => c.active || counts.has(c.id))
-    .sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0))
-    .map((c) => {
-      const count = counts.get(c.id) || 0;
-      return btn(
-        icon(symbols[c.id] || 'shapes', 26) +
-          '<strong>' +
-          esc(c.name) +
-          '</strong><small>' +
-          count +
-          (count === 1 ? ' event' : ' events') +
-          '</small>',
-        'pickSubject',
-        c.id,
-        'category-link',
-      );
-    })
-    .join('');
+  const totalAvailable = entries.filter(available).length;
+  const allBtn = btn(
+    '<strong>All</strong><small>' + totalAvailable + '</small>',
+    'pickSubject',
+    '',
+    'category-link',
+  );
+  return (
+    allBtn +
+    types()
+      .filter((c) => c.active || counts.has(c.id))
+      .sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0))
+      .map((c) => {
+        const count = counts.get(c.id) || 0;
+        return btn(
+          '<strong>' + esc(c.name) + '</strong><small>' + count + '</small>',
+          'pickSubject',
+          c.id,
+          'category-link',
+        );
+      })
+      .join('')
+  );
 }
 document.addEventListener('categorieschange', () => {
   const bar = $('.topic-words');
@@ -166,9 +191,18 @@ function card(e, kind) {
     e.ticketPrice == null
       ? `<span class="event-cost">${categoryLabel(e)}</span>`
       : `<span class="event-cost">${Number(e.remainingSeats) === 0 && e.remainingSeats != null ? (e.waitlistEnabled ? 'Waitlist' : 'Sold out') : esc(ticket(e))}</span>`;
-  const info = `<span class="meta">${icon('map-pin', 15)}${esc(venue(e))}</span>`;
+  const info = `<span class="meta"><span class="meta-text">${esc(venue(e))}</span></span>`;
+  const rem = e.remainingSeats != null ? Number(e.remainingSeats) : null;
+  const rightMeta =
+    rem != null && rem > 0 && rem <= 10
+      ? `<small class="spots-low">${rem} left</small>`
+      : Number.isInteger(e.registrationCount) && e.registrationCount > 0
+        ? `<small>${e.registrationCount} going</small>`
+        : rem != null && rem > 0
+          ? `<small>${rem} spots</small>`
+          : '';
   return btn(
-    `${image}${cost}<span class="event-copy">${time}${name}${info}<span class="event-by">${e.sourceName ? 'Source · ' + esc(e.sourceName) : e.host ? 'By ' + esc(e.host) : online(e) ? 'Online' : 'In person'}${Number.isInteger(e.registrationCount) && e.registrationCount >= 0 ? '<small>' + e.registrationCount + ' registered</small>' : icon('arrow-up-right', 17)}</span></span>`,
+    `${image}${cost}<span class="event-copy">${time}${name}${info}<span class="event-by"><span>${e.sourceName ? 'Source · ' + esc(e.sourceName) : e.host ? 'By ' + esc(e.host) : online(e) ? 'Online' : 'In person'}</span>${rightMeta}</span></span>`,
     'eventInfo',
     index,
     'listing ' + kind,
@@ -269,16 +303,57 @@ export function calendarPicks(period) {
     )
     .join('')}</div>`;
 }
+let savedCollectionFilter = 'ALL';
 export function savedEvents() {
   loadEntries();
   const saved = entries.filter((e) => bookmarked(e.id));
-  return `<div id="bookmarks"><div class="between"><p>Bookmark events to keep track of them here. Book tickets separately.</p>${saved.length ? btn(icon('calendar-plus') + ' Export calendar', 'exportSaved') : ''}</div>
+  const groups = new Map();
+  for (const e of saved) {
+    const g = savedNote(e.id)?.group?.trim() || 'General';
+    groups.set(g, (groups.get(g) || 0) + 1);
+  }
+  if (savedCollectionFilter !== 'ALL' && !groups.has(savedCollectionFilter)) savedCollectionFilter = 'ALL';
+  const visible =
+    savedCollectionFilter === 'ALL'
+      ? saved
+      : saved.filter((e) => (savedNote(e.id)?.group?.trim() || 'General') === savedCollectionFilter);
+  const filterBar = saved.length
+    ? `<div class="saved-toolbar">
+        <div class="seg-tabs saved-filter-tabs" role="tablist" aria-label="Filter saved collections">
+          <button type="button" role="tab" data-do="savedFilter" data-id="ALL" aria-selected="${savedCollectionFilter === 'ALL'}">All saved <span class="tab-count">${saved.length}</span></button>
+          ${[...groups.entries()]
+            .map(
+              ([g, n]) =>
+                `<button type="button" role="tab" data-do="savedFilter" data-id="${esc(g)}" aria-selected="${savedCollectionFilter === g}">${esc(g)} <span class="tab-count">${n}</span></button>`,
+            )
+            .join('')}
+        </div>
+      </div>`
+    : '';
+  return `<div id="bookmarks">${filterBar}
   ${
-    saved.length
-      ? `<div class="event-grid">${saved.map((e) => '<div>' + eventTile(e) + btn('Private note', 'note', e.id) + '</div>').join('')}</div>`
-      : `<div class="saved-empty">${icon('bookmark', 32)}<h2>Save plans for later</h2><p>Use the bookmark on any event to keep it here.</p><a class="new-event" href="#/member/discover">Explore events</a></div>`
+    visible.length
+      ? `<div class="event-grid saved-grid">${visible
+          .map((e) => {
+            const meta = savedNote(e.id);
+            const tag = meta?.group && meta.group !== 'General' ? meta.group : '';
+            const noteText = meta?.note?.trim() || '';
+            return `<div class="saved-card-wrap">${eventTile(e)}<div class="saved-note-bar">${
+              tag || noteText
+                ? `<div class="saved-note-meta">${tag ? `<span class="micro-pill">${esc(tag)}</span>` : ''}${noteText ? `<span class="saved-note-preview" title="${esc(noteText)}">${esc(noteText)}</span>` : ''}</div>`
+                : '<span class="saved-note-empty">Add a note or tag</span>'
+            }${btn(noteText || tag ? 'Edit note' : 'Add note', 'note', e.id, 'outline saved-note-btn')}</div></div>`;
+          })
+          .join('')}</div>`
+      : `<div class="panel saved-empty">${icon('bookmark', 32)}<h2>Save plans for later</h2><p>Bookmark any event on Discover to organize it into collections and add private notes here.</p><a class="new-event" href="#/member/discover">Explore events</a></div>`
   }</div>`;
 }
+actions.savedFilter = (group) => {
+  savedCollectionFilter = group || 'ALL';
+  if (!$('#bookmarks')) return;
+  $('#bookmarks').outerHTML = savedEvents();
+  paint();
+};
 document.addEventListener('savedchange', () => {
   if (!$('#bookmarks')) return;
   $('#bookmarks').outerHTML = savedEvents();
@@ -294,9 +369,9 @@ function syncCategories() {
   const bar = $('.topic-words'),
     more = $('[data-do=allCategories]');
   if (!bar || !more) return;
-  more.hidden = bar.children.length <= 8;
+  more.hidden = bar.children.length <= 10;
   const expanded = bar.classList.contains('expanded');
-  more.textContent = expanded ? 'Show fewer' : 'All categories';
+  more.textContent = expanded ? 'Fewer' : 'More';
   more.setAttribute('aria-expanded', String(expanded));
 }
 actions.allCategories = () => {
@@ -307,7 +382,7 @@ actions.eventTab = (id) => {
   if (id === 'free' || filters.tab === 'free') filters.cost = id === 'free' ? 1 : 0;
   filters.tab = id;
   $('[name=cost]').value = filters.cost;
-  pageSize = 6;
+  pageSize = 12;
   results();
 };
 export function discovery() {
@@ -328,28 +403,40 @@ export function discovery() {
   ];
   if (!areas.some(([key]) => key === filters.area)) filters.area = '';
   return `<div id="discover"><div class="explore-wrap discover-content">
- <h1>Discover events</h1><section id="upcoming" aria-label="Quick search">
- <div id="event-filters" role="search">
- <label class="find-event">Search<span>${icon('search')}<input type="search" name="query" value="${esc(filters.query)}" aria-label="Find an event" placeholder="Event, venue or organizer"></span></label>
- <label>Where<select name="area">${areas.map(([key, name]) => `<option value="${esc(key)}" ${key === filters.area ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>
- ${select('When', 'when', ['Any date', 'Today', 'Tomorrow', 'This weekend', 'Next 7 days', 'Pick a date'], filters.when)}
- <label class="day-picker" ${filters.when === 5 ? '' : 'hidden'}>Event date<input type="date" name="day" min="${dateKey(Date.now())}" value="${esc(filters.day)}"></label>
- ${select('Tickets', 'cost', pricing, filters.cost)}
- ${btn('Search' + icon('arrow-right'), 'scroll', 'events', 'search-now')}</div>
+ <div class="discover-hero-head">
+   <h1>Discover</h1>
+   <div class="discover-hero-actions">${btn('Plan a day', 'dayPlanner', '', 'outline')}${btn('Surprise me', 'surprise', '', 'outline shuffle', 'aria-label="Surprise me"')}</div>
+ </div>
+ <section id="upcoming" aria-label="Filter events">
+   <div id="event-filters" class="discover-toolbar" role="search">
+     <div class="discover-filter-input">${icon('search', 15)}<input type="search" name="query" value="${esc(filters.query)}" aria-label="Filter events" placeholder="Filter by title, venue, or host"></div>
+     <select name="area" aria-label="Location">${areas.map(([key, name]) => `<option value="${esc(key)}" ${key === filters.area ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select>
+     <select name="when" aria-label="Date">${['Any date', 'Today', 'Tomorrow', 'This weekend', 'Next 7 days', 'Pick a date'].map((t, i) => `<option value="${i}" ${i == filters.when ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+     <input class="day-picker" type="date" name="day" aria-label="Event date" min="${dateKey(Date.now())}" value="${esc(filters.day)}" ${filters.when === 5 ? '' : 'hidden'}>
+     <select name="cost" aria-label="Tickets">${pricing.map((t, i) => `<option value="${i}" ${i == filters.cost ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>
+     <div class="browse-tabs" role="group" aria-label="Sort events">${[
+       ['featured', 'Featured'],
+       ['soon', 'Upcoming'],
+       ['free', 'Free'],
+       ['new', 'New'],
+     ]
+       .map(([id, text]) => btn(text, 'eventTab', id, 'plain'))
+       .join('')}</div>
+     <div class="layout-switch">${ib('layout-grid', 'Grid view', 'viewEvents', 'grid')}${ib('list', 'List view', 'viewEvents', 'list')}</div>
+   </div>
+   <div id="categories" class="discover-categories">
+     <div class="topic-words">${categoryButtons()}</div>
+     ${btn('More', 'allCategories', '', 'plain more-cats-btn')}
+   </div>
  </section>
- <section id="categories"><div class="listing-head"><h2>Categories</h2>${btn('All categories', 'allCategories', '', 'plain')}</div>
- <div class="topic-words">${categoryButtons()}</div></section>
  <section id="events">
- <div class="listing-head"><h2>Events to explore</h2>${btn(icon('shuffle', 18) + ' Surprise me', 'surprise', '', 'shuffle', 'aria-label="Surprise me"')}<div class="layout-switch">${ib('layout-grid', 'Grid view', 'viewEvents', 'grid')}${ib('list', 'List view', 'viewEvents', 'list')}</div></div>
- <div class="browse-tabs" role="group" aria-label="Browse events">${[
-   ['featured', 'Featured'],
-   ['soon', 'Upcoming'],
-   ['free', 'Free'],
-   ['new', 'Newly added'],
- ]
-   .map(([id, text]) => btn(text, 'eventTab', id, 'plain'))
-   .join('')}${btn('', 'reset', '', 'plain reset-events')}</div>
- <div class="catalog-notes"><span class="listing-count" role="status"></span>${editorial ? '<span>Public schedules · Illustrative photos</span>' : ''}${btn('Plan a day', 'dayPlanner', '', 'plain')}</div><div class="event-grid"></div></section>
+   <div class="listing-meta-row">
+     <span class="listing-count" role="status"></span>
+     <div id="active-filter-chips" class="active-filter-chips" hidden></div>
+     ${btn('', 'reset', '', 'plain reset-events')}
+   </div>
+   ${editorial ? '<div class="catalog-notes"><span>Public schedules · Illustrative photos</span></div>' : ''}<div class="event-grid"></div>
+ </section>
  </div></div>`;
 }
 actions.dayPlanner = () => {
@@ -456,12 +543,41 @@ function results() {
     filters.area ||
     filters.tab !== 'featured'
   );
-  $('.reset-events').hidden = !active;
-  $('.reset-events').textContent = filters.subject
-    ? (types().find((c) => c.id === filters.subject)?.name || 'Category') + ' · Clear filters'
-    : 'Reset filters';
-  $('.listing-count').textContent =
-    `${list.length} ${list.length === 1 ? 'event' : 'events'} · Can Tho time (GMT+7)`;
+  const chipBox = $('#active-filter-chips');
+  let chipCount = 0;
+  if (chipBox) {
+    const chips = [];
+    if (filters.query.trim()) chips.push(['query', `"${filters.query.trim()}"`]);
+    if (filters.subject) chips.push(['subject', types().find((c) => c.id === filters.subject)?.name || 'Category']);
+    if (filters.area) {
+      const areaLbl = filters.area === 'city' ? 'Can Tho' : filters.area === 'online' ? 'Online' : filters.area.replace(/^place-/, '');
+      chips.push(['area', areaLbl]);
+    }
+    if (filters.when) {
+      const whenLbl = ['Any date', 'Today', 'Tomorrow', 'This weekend', 'Next 7 days', filters.day || 'Custom date'][filters.when] || 'Date';
+      chips.push(['when', whenLbl]);
+    }
+    if (filters.cost) chips.push(['cost', pricing[filters.cost] || 'Price']);
+    chipCount = chips.length;
+    chipBox.hidden = !chips.length;
+    chipBox.innerHTML = chips.length
+      ? chips
+          .map(
+            ([k, lbl]) =>
+              `<button type="button" class="filter-chip-active" data-do="removeFilter" data-id="${k}"><span>${esc(lbl)}</span>${icon('x', 13)}</button>`,
+          )
+          .join('') + btn('Clear all', 'reset', '', 'plain filter-clear-all')
+      : '';
+  }
+  const resetBtn = $('.reset-events');
+  if (resetBtn) {
+    resetBtn.hidden = !active || chipCount > 0;
+    resetBtn.textContent = 'Reset';
+  }
+  const countEl = $('.listing-count');
+  if (countEl) {
+    countEl.textContent = `${list.length} ${list.length === 1 ? 'event' : 'events'} · Can Tho time (GMT+7)`;
+  }
   const grid = $('.event-grid');
   if (catalogError) {
     grid.innerHTML =
@@ -512,7 +628,7 @@ export function mountDiscovery() {
     if (name === 'cost' && filters.tab === 'free') filters.tab = 'soon';
     filters[name] = typeof defaults[name] === 'number' ? Number(value) : value;
     $('.day-picker').hidden = filters.when !== 5;
-    pageSize = 6;
+    pageSize = 12;
     results();
   };
   if (filters.subject && !$('.topic-words [data-id="' + filters.subject + '"]')) filters.subject = '';
@@ -522,13 +638,26 @@ function reset(subject = '') {
   filters = { ...defaults, subject };
   for (const el of $$('#event-filters input,#event-filters select')) el.value = filters[el.name];
   $('.day-picker').hidden = true;
-  pageSize = 6;
+  pageSize = 12;
   results();
 }
 actions.reset = () => reset();
+actions.removeFilter = (key) => {
+  if (!Object.hasOwn(defaults, key)) return;
+  filters[key] = defaults[key];
+  if (key === 'when') filters.day = '';
+  if (key === 'cost' && filters.tab === 'free') filters.tab = 'featured';
+  for (const el of $$('#event-filters input,#event-filters select')) {
+    if (el.name in filters) el.value = filters[el.name];
+  }
+  const dp = $('.day-picker');
+  if (dp) dp.hidden = filters.when !== 5;
+  pageSize = 12;
+  results();
+};
 actions.pickSubject = (i) => {
   filters.subject = filters.subject === i ? '' : i;
-  pageSize = 6;
+  pageSize = 12;
   results();
   const eventsEl = $('#events');
   if (eventsEl && eventsEl.getBoundingClientRect().top > window.innerHeight * 0.82)
@@ -581,27 +710,35 @@ export function details(key) {
   const cmsHtml = renderCmsReadOnly(e.contentJson || e.layoutJson || '[]');
   const hasCoords = !e.hideVenue && e.venueLat != null && e.venueLng != null && e.venueLat !== '' && e.venueLng !== '';
   const spotsText = closed || (e.remainingSeats != null ? `${esc(e.remainingSeats)} spots left` : 'Availability not listed');
+  const cap = Number(e.maxCapacity) || 0;
+  const reg = Number(e.registrationCount) || (cap && e.remainingSeats != null ? Math.max(0, cap - Number(e.remainingSeats)) : 0);
+  const fillPct = cap > 0 ? Math.min(100, Math.round((reg / cap) * 100)) : 0;
+  const hostInitial =
+    String(e.host || 'C')
+      .replace(/^[^A-Za-z0-9]+/, '')
+      .slice(0, 1)
+      .toUpperCase() || 'C';
   return `<section class="event-detail-page">
  <div class="detail-top-nav">
-  <a class="back-pill" href="#/member/discover">${icon('arrow-left', 16)}<span>Discover</span></a>
-  <div class="row detail-actions">${bookmark(e)}${btn('Add to calendar', 'calendarFile', e.index)}${e.sourceUrl ? btn('Share source', 'shareSource', e.index) : ''}</div>
+  <a class="back-pill" href="#/member/discover">${icon('arrow-left', 15)}<span>Discover</span></a>
+  <div class="row detail-actions">${bookmark(e)}${btn('Copy link', 'copyEventLink', e.id, 'outline')}${btn('Add to calendar', 'calendarFile', e.index, 'outline')}${e.sourceUrl ? btn('Share source', 'shareSource', e.index, 'outline') : ''}</div>
  </div>
  <article class="detail-sheet ${cmsHtml ? 'has-cms' : ''}">
   <header class="detail-hero" style="--hero-bg:${esc(heroBg)};--hero-ink:${heroInk};--hero-accent:${heroAccent};">
    <div class="detail-hero-banner">${imageFor(e)}</div>
    <div class="detail-hero-body">
     <div class="detail-hero-meta">
-     <span class="detail-hero-meta-item">${icon('calendar', 15)}<span>${esc(formatEvent(e))} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</span></span>
-     <span class="detail-hero-meta-item">${icon('map-pin', 15)}<span id="venue-display">${esc(venue(e))}</span></span>
+     <span class="detail-hero-meta-item"><span>${esc(formatEvent(e))} · ${e.dateOnly ? 'Time to be confirmed' : 'GMT+7'}</span></span>
+     <span class="detail-hero-meta-item"><span id="venue-display">${esc(venue(e))}</span></span>
     </div>
     <h1>${esc(e.title)}</h1>
     <p class="detail-hero-desc">${esc(e.description)}</p>
    </div>
    <div class="detail-hero-stats">
-    <div class="detail-hero-stat">${icon('ticket', 18)}<div><small>Admission</small><strong>${esc(ticket(e))}</strong></div></div>
-    <div class="detail-hero-stat">${icon('users', 18)}<div><small>Availability</small><strong>${spotsText}</strong></div></div>
-    <div class="detail-hero-stat">${icon('tag', 18)}<div><small>Category</small><strong>${esc(eventType(e)?.name || 'General')}</strong></div></div>
-    <div class="detail-hero-stat">${icon('user-round', 18)}<div><small>Organizer</small><strong>${esc(e.host || 'Not listed')}</strong></div></div>
+    <div class="detail-hero-stat"><div><small>Admission</small><strong>${esc(ticket(e))}</strong></div></div>
+    <div class="detail-hero-stat"><div><small>Availability</small><strong>${spotsText}</strong></div></div>
+    <div class="detail-hero-stat"><div><small>Category</small><strong>${esc(eventType(e)?.name || 'General')}</strong></div></div>
+    <div class="detail-hero-stat"><div><small>Organizer</small><strong>${esc(e.host || 'Not listed')}</strong></div></div>
    </div>
   </header>
   ${cmsHtml ? `<div class="detail-cms-wrap">${cmsHtml}</div>` : ''}
@@ -614,9 +751,17 @@ export function details(key) {
   </div>
   <aside class="detail-side-col">
    <div class="detail-card booking-card">
-    <div class="booking-price">${esc(ticket(e))}</div>
-    <p class="booking-meta">${spotsText}</p>
+    <div class="booking-head">
+      <div class="booking-price">${esc(ticket(e))}</div>
+      <span class="status-badge" data-tone="${closed ? 'danger' : 'ok'}">${closed ? 'Closed' : 'Open'}</span>
+    </div>
+    <p class="booking-meta">${spotsText}${cap > 0 ? ` · ${reg} / ${cap} registered` : ''}</p>
+    ${cap > 0 ? `<div class="occ-bar booking-occ"><i style="width:${fillPct}%"></i></div>` : ''}
     <div class="booking-line">${closed || (e.sourceUrl ? `<small>Public schedule · Illustrative photo</small><a class="action" href="${esc(e.sourceUrl)}" target="_blank" rel="noopener noreferrer">Check schedule · ${esc(e.sourceName)} ↗</a>` : registration(e))}</div>
+    <div class="booking-org-row">
+      <span class="booking-org-av" aria-hidden="true">${esc(hostInitial)}</span>
+      <div><small>Hosted by</small><strong>${esc(e.host || 'Concordia organizer')}</strong></div>
+    </div>
    </div>
   </aside>
  </div>
@@ -644,10 +789,37 @@ function fold(line) {
   }
   return result;
 }
+actions.copyEventLink = async () => {
+  try {
+    await navigator.clipboard.writeText(location.href);
+    toast('Event link copied to clipboard.');
+  } catch {
+    toast('Copy link from your browser address bar.');
+  }
+};
 actions.calendarFile = (id) => {
   const event = entries.find((row) => row.index === +id);
   if (event) exportCalendar([event]);
 };
+export function exportTicketIcs(r) {
+  if (!r?.startDate) return;
+  const start = stamp(r.startDate);
+  if (!Number.isFinite(start)) return;
+  exportCalendar([
+    {
+      id: r.eventId || r.id || 'ticket',
+      index: 0,
+      title: r.title || 'Concordia Event',
+      startDate: r.startDate,
+      endDate: r.endDate || '',
+      start,
+      expires: start + 7200000,
+      dateOnly: false,
+      venue: r.venue || '',
+      description: 'Ticket code: ' + (r.code || 'Available in My tickets'),
+    },
+  ]);
+}
 actions.exportSaved = () => exportCalendar(entries.filter((e) => bookmarked(e.id) && e.expires > Date.now()));
 function exportCalendar(items) {
   if (!items.length) return toast('No upcoming events to export.');

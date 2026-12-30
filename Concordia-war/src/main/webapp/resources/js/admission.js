@@ -1,6 +1,7 @@
 import { changeRefund } from './rules.js';
 import { request, resolveCheckoutPath } from './gateway.js';
 import { reviewForm } from './tickets.js';
+import { exportTicketIcs } from './discover.js';
 import { isStaff, roleLabel } from './auth.js';
 import { $, actions, esc, btn, icon, modal, empty, paint, toast } from './ui.js';
 import { qr } from './qr.js';
@@ -143,8 +144,13 @@ async function getQuote(eventId, trigger, offerId, voucherId, previous) {
         document.dispatchEvent(new CustomEvent('ticketperiod', { detail: quote.startDate }));
         $('.body', d).innerHTML =
           `<h3>${labels[result.status]}</h3><a class="new-event" href="#/member/tickets">My calendar</a>`;
-      } catch {
-        output.textContent = 'Registration not confirmed. Check My calendar before retrying.';
+      } catch (error) {
+        button.disabled = false;
+        if (picker) picker.disabled = false;
+        const msg = error?.reason || error?.message || 'Registration not confirmed. Check My calendar before retrying.';
+        output.innerHTML = /wallet|balance/i.test(msg)
+          ? `${esc(msg)} <a href="#/member/wallet" style="margin-left:6px;font-weight:600">Top up wallet →</a>`
+          : esc(msg);
       }
     };
   } catch {
@@ -176,26 +182,77 @@ function ticketBadgeTone(st) {
   return 'info';
 }
 
-function ticketsMarkup(rows) {
-  return rows.length
-    ? rows
-        .map(
-          (r, i) =>
-            `<button type="button" class="ticket-link" data-ticket="${i}">
-              <strong class="ticket-title">${esc(r.title)}</strong>
-              <span class="ticket-date">${date(r.startDate)}</span>
-              <span class="status-badge" data-tone="${ticketBadgeTone(r.status)}">${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span>
-              ${icon('chevron-right', 15)}
-            </button>`,
-        )
-        .join('')
-    : empty('No tickets for this period', 'Select another date or explore upcoming events.', 'ticket') +
-      '<a class="new-event" href="#/member/discover">Explore events</a>';
+const monthShortFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', month: 'short' });
+const dayNumFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', day: 'numeric' });
+const weekdayShortFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short' });
+const timeOnlyFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', minute: '2-digit' });
+const fullDateFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+function countdownText(iso) {
+  const diff = Date.parse(iso) - Date.now();
+  if (!Number.isFinite(diff)) return '';
+  if (diff <= 0) return 'Live or started';
+  const hrs = Math.round(diff / 3600000);
+  if (hrs < 1) return 'Starting soon';
+  if (hrs < 24) return `In ${hrs} ${hrs === 1 ? 'hour' : 'hours'}`;
+  const days = Math.ceil(diff / 86400000);
+  if (days === 1) return 'Tomorrow';
+  return `In ${days} days`;
 }
+
+let lastLoadedRows = [];
+
+function ticketsMarkup(rows) {
+  lastLoadedRows = Array.isArray(rows) ? rows : [];
+  if (!rows.length) {
+    return (
+      empty('No passes for this view', 'Switch periods or explore upcoming events in Can Tho.', 'ticket') +
+      '<div class="center" style="margin-top:14px"><a class="new-event" href="#/member/discover">Explore events</a></div>'
+    );
+  }
+  return `<div class="pass-stack">${rows
+    .map((r, i) => {
+      const dt = new Date(r.startDate);
+      const tone = ticketBadgeTone(r.status);
+      const valid = ['VALID', 'CONFIRMED'].includes(r.status);
+      const statusText = Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable';
+      const primaryLabel = valid ? 'QR Pass' : r.canReview ? 'Review' : 'Details';
+      const cd = countdownText(r.startDate);
+      return `<article class="pass-card" data-tone="${tone}" data-search="${esc((r.title + ' ' + (r.venue || '')).toLowerCase())}">
+        <div class="pass-stub" aria-hidden="true">
+          <span class="pass-mon">${esc(monthShortFmt.format(dt))}</span>
+          <strong class="pass-day">${esc(dayNumFmt.format(dt))}</strong>
+          <span class="pass-wk">${esc(weekdayShortFmt.format(dt))}</span>
+        </div>
+        <div class="pass-main">
+          <div class="pass-title-row">
+            <strong class="ticket-title">${esc(r.title)}</strong>
+            <span class="status-badge" data-tone="${tone}">${esc(statusText)}</span>
+            ${cd ? `<span class="pass-countdown">${esc(cd)}</span>` : ''}
+          </div>
+          <p class="pass-meta">
+            <span>${esc(fullDateFmt.format(dt))} · GMT+7</span>
+            ${r.venue ? `<span class="dot-sep">·</span><span class="pass-venue">${esc(r.venue)}</span>` : ''}
+          </p>
+        </div>
+        <div class="pass-actions">
+          <button type="button" class="${valid ? 'primary' : 'outline'} ticket-link" data-ticket="${i}">${valid ? icon('qr-code', 14) + ' ' : ''}${primaryLabel}</button>
+          ${r.eventId ? `<a class="btn-outline-link" href="#/events/${encodeURIComponent(r.eventId)}">Event</a>` : ''}
+          <button type="button" class="outline pass-ics-btn" data-do="ticketIcs" data-id="${i}" aria-label="Add to calendar" title="Add to calendar">${icon('calendar-plus', 15)}</button>
+        </div>
+      </article>`;
+    })
+    .join('')}</div>`;
+}
+
+actions.ticketIcs = (idx) => {
+  const row = lastLoadedRows[Number(idx)];
+  if (row) exportTicketIcs(row);
+};
 
 export function cachedTicketsHtml(period) {
   const rows = cachedRowsFor(period);
-  return rows ? ticketsMarkup(rows) : '<div class="cc-skel-card" aria-label="Loading tickets"></div>';
+  return rows ? ticketsMarkup(rows, period) : '<div class="cc-skel-card" aria-label="Loading tickets"></div>';
 }
 
 export async function loadTickets(force = false) {
@@ -212,10 +269,10 @@ export async function loadTickets(force = false) {
       if (!root.isConnected || controller.signal.aborted) return;
       if (!Array.isArray(rows)) throw new Error();
       ticketCache.set(period, rows);
-      root.innerHTML = ticketsMarkup(rows);
+      root.innerHTML = ticketsMarkup(rows, period);
       paint();
     } else if (!root.querySelector('.ticket-link, .empty')) {
-      root.innerHTML = ticketsMarkup(rows);
+      root.innerHTML = ticketsMarkup(rows, period);
       paint();
     }
     if (!root.isConnected || controller.signal.aborted) return;
