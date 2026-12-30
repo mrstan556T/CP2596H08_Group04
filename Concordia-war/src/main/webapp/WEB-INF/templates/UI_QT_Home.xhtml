@@ -1,45 +1,24 @@
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
                 xmlns:ui="jakarta.faces.facelets">
     <template id="home-hero">
-        <section id="hero-top" class="event-showcase" aria-label="Concordia" aria-roledescription="carousel">
+        <section id="hero-top" class="event-showcase" aria-label="Concordia">
             <div class="showcase-art" aria-hidden="true">
-                <img src="resources/assets/hero-live.webp" alt="" fetchpriority="high" class="is-current" />
-                <img src="resources/assets/hero-studio.webp" alt="" fetchpriority="low" decoding="async" />
-                <img src="resources/assets/hero-rewards.webp" alt="" fetchpriority="low" decoding="async" />
+                <img src="resources/assets/brand-hero-1.svg" alt="" fetchpriority="high" class="is-current" />
+                <canvas class="showcase-canvas"></canvas>
             </div>
-            <div class="showcase-story" aria-live="polite" aria-atomic="true">
+            <div class="showcase-story">
                 <div class="showcase-context">
-                    <span><i data-lucide="globe"></i>Live events</span>
-                    <span hidden="hidden"><i data-lucide="calendar-plus"></i>Host studio</span>
-                    <span hidden="hidden"><i data-lucide="gift"></i>Member rewards</span>
+                    <span>Concordia</span>
                 </div>
                 <h1>
-                    <span>Find your<br />next event.</span>
-                    <span hidden="hidden">Host your<br />own event.</span>
-                    <span hidden="hidden">Turn coins<br />into perks.</span>
+                    <span><i class="hl"><b>Moments worth</b></i><i class="hl"><b>showing up for.</b></i></span>
                 </h1>
+                <div class="showcase-sub">
+                    <p>Curated gatherings, effortless tickets, and real-world connection.</p>
+                </div>
                 <div class="showcase-actions">
                     <button type="button" data-do="cityCategory" data-id="">Explore events <i data-lucide="arrow-right"></i></button>
                     <button type="button" data-do="creator"><i data-lucide="plus"></i>Create event</button>
-                </div>
-                <div class="showcase-actions" hidden="hidden">
-                    <button type="button" data-do="creator">Create event <i data-lucide="arrow-right"></i></button>
-                    <button type="button" data-do="helpTopic" data-id="fees">Host guide</button>
-                </div>
-                <div class="showcase-actions" hidden="hidden">
-                    <a href="#/member/games">Earn coins <i data-lucide="arrow-right"></i></a>
-                    <a href="#/member/store">Browse rewards</a>
-                </div>
-            </div>
-            <div class="showcase-controls">
-                <div class="showcase-steps" role="group" aria-label="Choose slide">
-                    <button type="button" aria-label="Slide 1 of 3, explore events" aria-current="true"></button>
-                    <button type="button" aria-label="Slide 2 of 3, host an event"></button>
-                    <button type="button" aria-label="Slide 3 of 3, member rewards"></button>
-                </div>
-                <div class="showcase-arrows">
-                    <button type="button" aria-label="Previous slide"><i data-lucide="chevron-left"></i></button>
-                    <button type="button" aria-label="Next slide"><i data-lucide="chevron-right"></i></button>
                 </div>
             </div>
         </section>

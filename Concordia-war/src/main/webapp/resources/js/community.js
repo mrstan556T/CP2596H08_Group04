@@ -84,9 +84,9 @@ export function memberBar(page, guest = false) {
       staff
         ? `<a href="#/${roleHome()}" class="staff-return-link">${icon('layout-dashboard', 16)}<span>Workspace</span></a>`
         : memberNav
-          ? `<a href="#/member/tickets" data-nav="calendar" aria-label="My tickets">${icon('ticket', 19)}<span><span class="nav-extra">My </span>tickets</span></a>
+          ? `<a href="#/member/create" data-nav="studio" aria-label="Create event">${icon('circle-plus', 19)}<span>Create<span class="nav-extra"> event</span></span></a>
              <a href="#/member/events" data-nav="events" aria-label="My events">${icon('calendar-days', 19)}<span><span class="nav-extra">My </span>events</span></a>
-             <a href="#/member/create" data-nav="studio" aria-label="Create event">${icon('circle-plus', 19)}<span>Create<span class="nav-extra"> event</span></span></a>
+             <a href="#/member/tickets" data-nav="calendar" aria-label="My tickets">${icon('ticket', 19)}<span><span class="nav-extra">My </span>tickets</span></a>
              <a href="#/member/games" data-nav="rewards">${icon('gift', 19)}Rewards</a>`
           : btn('Create event', 'creator', '', 'plain create-entry')
     }
@@ -380,34 +380,9 @@ actions.day = (i) => {
 };
 function compactHostActions(root) {
   if (!root?.isConnected) return;
+  // Keep all host row action buttons visible inline (no dropdown hiding Stats/Cancel)
   for (const box of $$('tbody .cell-actions', root)) {
-    if (box.dataset.compacted === '1') continue;
-    const buttons = [...box.querySelectorAll(':scope > button')];
-    if (buttons.length <= 3) {
-      box.dataset.compacted = '1';
-      continue;
-    }
     box.dataset.compacted = '1';
-    // Keep up to 2 direct actions visible (prioritize Requests if present, plus Guests & Check-in)
-    const reqBtn = buttons.find((b) => b.dataset.do === 'viewRequests');
-    const guestsBtn = buttons.find((b) => b.dataset.id?.startsWith('attendees:'));
-    const checkinBtn = buttons.find((b) => b.dataset.id?.startsWith('checkin:'));
-    const visible = [];
-    if (guestsBtn) visible.push(guestsBtn);
-    if (reqBtn) visible.push(reqBtn);
-    else if (checkinBtn) visible.push(checkinBtn);
-    const overflow = buttons.filter((b) => !visible.includes(b));
-    if (!overflow.length) continue;
-    const details = document.createElement('details');
-    details.className = 'row-actions-menu';
-    details.innerHTML = `<summary class="outline tool-mini-btn" aria-label="More event actions">More ${icon('chevron-down', 13)}</summary><div class="row-actions-pop" role="menu"></div>`;
-    const pop = $('.row-actions-pop', details);
-    for (const b of overflow) {
-      b.classList.add('row-menu-item');
-      pop.append(b);
-    }
-    box.append(details);
-    paint();
   }
 }
 document.addEventListener('click', (e) => {
