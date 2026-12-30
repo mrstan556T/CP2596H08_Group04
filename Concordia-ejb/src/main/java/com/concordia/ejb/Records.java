@@ -123,7 +123,7 @@ SELECT GameID id,GameType c0,COALESCE(NULLIF(PromptIdea,''),Title) c1,MaxRewardC
 GameType kind,COALESCE(NULLIF(PromptIdea,''),Title) topic,MaxRewardCoins cap,
 IIF(IsActive=1,'ACTIVE','DRAFT') status,CONVERT(bit,ISJSON(ContentJson)) validated,
 CONVERT(bit,IIF(IsActive=0 AND NOT EXISTS(SELECT 1 FROM CoinLedger WHERE GameID=MiniGameConfigs.GameID) AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND TargetID=MiniGameConfigs.GameID AND ActionType='PUBLISH'),1,0)) editable,
-IIF(IsActive=1,'DEACTIVATE','PUBLISH') choices,ContentJson details
+IIF(IsActive=1,'DEACTIVATE',IIF(NOT EXISTS(SELECT 1 FROM CoinLedger WHERE GameID=MiniGameConfigs.GameID) AND NOT EXISTS(SELECT 1 FROM AuditLogs WHERE TargetEntity='MiniGameConfigs' AND TargetID=MiniGameConfigs.GameID AND ActionType='PUBLISH'),'PUBLISH,DELETE_DRAFT','PUBLISH')) choices,ContentJson details
 FROM MiniGameConfigs ORDER BY GameID DESC
 """));
             case "offers" ->
@@ -373,6 +373,15 @@ AND (ModeratedBy=? OR ModeratedBy IS NULL) AND Lifecycle IN ('UPCOMING','ONGOING
             case "games":
                 if (action.equals("DEACTIVATE")) {
                     Rewards.deactivate(d, id);
+                    break;
+                }
+                if (action.equals("DELETE_DRAFT")) {
+                    ManualGame.deleteDraft(
+                            new Db(
+                                    d.connection,
+                                    json("gameId", id, "reason", reason),
+                                    d.uid,
+                                    d.role));
                     break;
                 }
                 var gameDraft =

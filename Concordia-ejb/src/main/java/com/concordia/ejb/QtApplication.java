@@ -49,7 +49,8 @@ public class QtApplication {
                                 "assistant.ask",
                                 "assistant.eventWizard",
                                 "events.describe",
-                                "games.generate")
+                                "games.generate",
+                                "games.chatGenerate")
                         .contains(op);
         try (var c = Db.azure(source)) {
             var anon = new Db(c, data, 0, "");
@@ -88,7 +89,8 @@ public class QtApplication {
                 String key = cfg.getProperty("GOOGLE_MAPS_API_KEY", "").strip();
                 return json("configured", !key.isEmpty(), "apiKey", key, "region", "VN");
             }
-            if (op.equals("games.generate")) db.allow("MODERATOR");
+            if (op.equals("games.generate") || op.equals("games.chatGenerate"))
+                db.allow("MODERATOR");
             if (op.equals("settlement.confirm")) return Finance.batch(db);
             if (op.startsWith("categories.")
                     || op.startsWith("events.")
