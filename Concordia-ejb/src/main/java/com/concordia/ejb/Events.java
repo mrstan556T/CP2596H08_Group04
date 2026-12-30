@@ -46,9 +46,10 @@ SELECT CONVERT(varchar,e.EventID) id, CONVERT(varchar,e.CategoryID) categoryId,
                     + " EventCategories ORDER BY CategoryName";
 
     static String fields(Db d) throws SQLException {
+        String col = d.contentJsonColumn();
         return FIELDS
                 + (d.hasThemeColor() ? ",e.ThemeColor themeColor " : ",'#111111' themeColor ")
-                + (d.hasContentJson() ? ",e.ContentJson contentJson " : ",'[]' contentJson ")
+                + (!col.isEmpty() ? ",e." + col + " contentJson " : ",'[]' contentJson ")
                 + (d.hasCoordinates()
                         ? ",e.Latitude venueLat,e.Longitude venueLng "
                         : ",NULL venueLat,NULL venueLng ");
@@ -714,18 +715,22 @@ AND r.VoucherType='COMMISSION_DISCOUNT' AND r.MinOrderValue<=?
                     id,
                     d.uid);
         }
-        if (d.hasContentJson() && e.input.containsKey("contentBlocks")) {
+        String contentCol = d.contentJsonColumn();
+        if (!contentCol.isEmpty() && e.input.containsKey("contentBlocks")) {
             var rawBlocks = e.input.get("contentBlocks");
             String contentJson =
                     rawBlocks instanceof JsonArray arr ? arr.toString() : "[]";
             d.update(
-                    "UPDATE Events SET ContentJson=? WHERE EventID=? AND HostID=?",
+                    "UPDATE Events SET " + contentCol + "=? WHERE EventID=? AND HostID=?",
                     contentJson,
                     id,
                     d.uid);
-        } else if (!d.hasContentJson()) {
+        } else if (contentCol.isEmpty()) {
             System.getLogger("Concordia")
-                    .log(System.Logger.Level.WARNING, "Events.ContentJson column missing; CMS blocks not persisted.");
+                    .log(
+                            System.Logger.Level.WARNING,
+                            "Events.LayoutJson/ContentJson column missing; CMS blocks not"
+                                    + " persisted.");
         }
         if (d.hasCoordinates()
                 && e.input.containsKey("venueLat")
