@@ -4,6 +4,7 @@ import { request, eventPayload } from './gateway.js';
 import { categoryField } from './categories.js';
 import {
   pageHeader,
+  heroPalette,
   actions,
   changes,
   btn,
@@ -36,13 +37,6 @@ const normalizeHexColor = (val, fallback = '#111111') => {
     return `#${trimmed[1]}${trimmed[1]}${trimmed[2]}${trimmed[2]}${trimmed[3]}${trimmed[3]}`;
   return fallback;
 };
-const getContrastColor = (hex) => {
-  const clean = normalizeHexColor(hex).slice(1);
-  const r = parseInt(clean.substring(0, 2), 16);
-  const g = parseInt(clean.substring(2, 4), 16);
-  const b = parseInt(clean.substring(4, 6), 16);
-  return (r * 299 + g * 587 + b * 114) / 1000 > 155 ? '#0f172a' : '#ffffff';
-};
 const formatShortDate = (value) =>
   new Date(value).toLocaleString('en-US', {
     month: 'short',
@@ -60,7 +54,6 @@ export function creator() {
   const start = new Date();
   start.setUTCHours(start.getUTCHours() + 2, 0, 0, 0);
   const controls =
-    btn('Drafts', 'openDrafts', '', 'header-draft-btn', 'data-drafts-trigger') +
     btn(icon('sparkles', 14) + ' Create with AI', 'openEventAi', '', 'header-ai-btn') +
     btn('Save draft', 'saveDraft', '', 'header-draft-btn') +
     btn('Publish event', 'publishDirect', '', 'header-publish-btn');
@@ -315,7 +308,7 @@ actions.idea = () =>
 actions.previewDraft = () => {
   const f = draft();
   const bg = normalizeHexColor(f.themeColor?.value);
-  const ink = getContrastColor(bg);
+  const { ink } = heroPalette(bg);
   modal(
     'Preview',
     `<div style="background:${bg};color:${ink};border-radius:12px;overflow:hidden;margin-bottom:14px"><img class="cover" src="${esc($('.draft-art img').src)}" alt="" style="border-radius:0;margin:0"><div style="padding:16px 18px"><small style="color:${ink};opacity:0.8">${esc(f.categoryId.value ? f.categoryId.selectedOptions[0].text : 'Category')}</small><h2 style="color:${ink};margin:4px 0 6px">${esc(f.title.value) || 'Event name'}</h2><p style="color:${ink};opacity:0.9;margin:0">${esc($('#printDate').textContent)}${f.endDate.value ? ' – ' + esc(new Date(f.endDate.value).toLocaleString('en-US', { dateStyle: 'long', timeStyle: 'short' })) : ''}</p></div></div><b>${f.hideVenue.checked ? 'Private location' : esc(f.venue.value) || 'Venue to be announced'}</b><p>${esc(f.description.value)}</p><b>${+f.pricingType.value ? (f.ticketPrice.value ? Number(f.ticketPrice.value).toLocaleString('en-US') + ' USD' : 'Price not set') : 'Free'} · ${esc(f.maxCapacity.value) || '—'} spots</b>${renderCmsReadOnly(f.contentBlocks?.value)}`,
@@ -428,8 +421,7 @@ export function mountCreator() {
   function update() {
     const hero = $('#eventHero');
     const bg = normalizeHexColor(f.themeColor.value);
-    const ink = getContrastColor(bg);
-    const accent = ink === '#ffffff' ? '#d4d4d8' : '#52525b';
+    const { ink, accent } = heroPalette(bg);
     if (hero) {
       hero.style.setProperty('--hero-bg', bg);
       hero.style.setProperty('--hero-ink', ink);

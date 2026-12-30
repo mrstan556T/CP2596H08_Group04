@@ -70,7 +70,8 @@ export function games() {
   const bonus = r && Number.isSafeInteger(r.dailyBonus) && r.dailyBonus > 0 ? r.dailyBonus : 0;
   const claimed = r?.dailyClaimed === true;
   const dots = Array.from({ length: 7 }, (_, i) => `<i class="${i < Math.min(7, streakNum) ? 'lit' : ''}" title="Day ${i + 1}"></i>`).join('');
-  return `<div class="rewards-bento">
+  return `<div class="panel rewards-unavailable" role="alert" hidden>Unable to load your rewards. ${btn('Retry', 'retryBalance', '', 'outline')}</div>
+  <div class="rewards-bento" aria-busy="true">
     <section class="panel rewards-balance-card">
       <div class="rewards-card-head">
         <span class="coin-moment-badge" aria-hidden="true">${icon('coins', 17)}</span>
@@ -92,13 +93,13 @@ export function games() {
       </div>
       <div class="streak-dots" data-streak-dots aria-hidden="true">${dots}</div>
       <p>Collect <span data-checkin-coins>${dailyCoins}</span> daily · resets at midnight (GMT+7).</p>
-      ${btn(claimed ? 'Checked in today' : 'Check in today', 'attendance', '', 'primary', claimed ? 'disabled' : '')}
+      ${btn(claimed ? 'Checked in today' : 'Check in today', 'attendance', '', 'primary', 'disabled')}
     </section>
   </div>
   <section class="arc-library">
     <div class="arc-section-head">
       <div>
-        <div class="arc-head-line"><h2>Daily mini-games</h2><span class="micro-pill" data-played-summary>0 / 3 played today</span></div>
+        <div class="arc-head-line"><h2>Daily mini-games</h2><span class="micro-pill" data-played-summary>Loading…</span></div>
         <p>Earn <span data-base-coins>${baseCoins}</span> per game each day.</p>
       </div>
       <a class="btn-outline-link" href="#/member/achievements">Milestones</a>
@@ -108,10 +109,12 @@ export function games() {
         (mode, i) =>
           btn(
             illustration(i) +
-              `<span class="arc-status-chip" data-game-badge>Ready</span>` +
+              `<span class="arc-status-chip" data-game-badge>Loading…</span>` +
               `<span class="arc-caption"><span class="arc-meta"><strong>${mode}</strong><small>${['Spin the precision wheel', 'Answer timed trivia rounds', 'Solve intersecting word clues'][i]}</small></span><span class="arc-play-pill">Play</span></span>`,
             'showGame',
             i,
+            '',
+            'disabled',
           ),
       )
       .join('')}</div>

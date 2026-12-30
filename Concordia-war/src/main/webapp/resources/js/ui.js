@@ -10,6 +10,17 @@ export const esc = (s) =>
   );
 export const icon = (name, size = 18) =>
   `<i data-lucide="${name}" width="${size}" height="${size}" aria-hidden="true"></i>`;
+
+// Use the same relative luminance for the editor preview and the published hero.
+export function heroPalette(hex) {
+  const [r, g, b] = [1, 3, 5].map((offset) => {
+    const v = parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+  });
+  const light = .2126 * r + .7152 * g + .0722 * b;
+  if (light > .179) return { ink: '#000000', accent: light > .65 ? '#44444c' : '#000000' };
+  return { ink: '#ffffff', accent: light < .09 ? '#dedee4' : '#ffffff' };
+}
 export const btn = (label, action, id = '', cls = '', attrs = '') =>
   `<button type="button" class="${cls}" data-do="${action}" data-id="${esc(id)}" ${attrs}>${label}</button>`;
 export const ib = (name, title, action, id = '', cls = '') =>
@@ -40,7 +51,7 @@ export const table = (cols, rows, blank = '<p>No records yet.</p>') =>
         return `<div class="table"><table><thead><tr>${cols
           .map((t, ci) => `<th${numCols[ci] ? ' class="cell-num"' : ''}>${t}</th>`)
           .join('')}</tr></thead><tbody>${rows
-          .map((row) => `<tr>${row.map((t) => `<td>${t}</td>`).join('')}</tr>`)
+          .map((row) => `<tr>${row.map((t, i) => `<td data-column="${esc(cols[i])}">${t}</td>`).join('')}</tr>`)
           .join('')}</tbody></table></div>`;
       })();
 export const stack = (body) => `<div class="stack">${body}</div>`;

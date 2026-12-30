@@ -42,6 +42,8 @@ export async function syncDraftCount() {
     const n = Array.isArray(rows) ? rows.length : 0;
     const badge = $('#drafts-count');
     if (badge) badge.textContent = n ? String(n) : '';
+    const navBadge = $('#nav-drafts-count');
+    if (navBadge) navBadge.textContent = n ? String(n) : '';
     for (const trigger of $$('[data-drafts-trigger]')) {
       trigger.textContent = n ? `Drafts (${n})` : 'Drafts';
     }
@@ -56,6 +58,17 @@ export const draftTools = () => `<div class="draft-tools">
   <small class="draft-status" role="status">Drafts are saved only in this browser.</small>
 </div>`;
 
+const MAX_DRAFT_BYTES = 10 * 1024 * 1024;
+function draftByteSize(data) {
+  let bytes = 0;
+  for (const [k, v] of Object.entries(data || {})) {
+    bytes += k.length * 2;
+    if (v instanceof Blob) bytes += v.size;
+    else if (typeof v === 'string') bytes += v.length * 2;
+  }
+  return bytes;
+}
+
 async function persistDraft(button, forceNew = false) {
   const form = $('[data-form=event]');
   if (!form || button?.disabled) return;
@@ -64,6 +77,10 @@ async function persistDraft(button, forceNew = false) {
   if (!title) {
     form.elements.title?.focus();
     toast('Name your event before saving.');
+    return;
+  }
+  if (draftByteSize(data) > MAX_DRAFT_BYTES) {
+    toast('Draft exceeds the 10 MB limit. Use a smaller banner image.');
     return;
   }
   if (button) button.disabled = true;
@@ -130,6 +147,8 @@ export async function showDrafts(root) {
     if (!root.isConnected) return;
     const badge = $('#drafts-count');
     if (badge) badge.textContent = rows.length ? String(rows.length) : '';
+    const navBadge = $('#nav-drafts-count');
+    if (navBadge) navBadge.textContent = rows.length ? String(rows.length) : '';
     for (const trigger of $$('[data-drafts-trigger]')) {
       trigger.textContent = rows.length ? `Drafts (${rows.length})` : 'Drafts';
     }

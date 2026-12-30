@@ -127,7 +127,7 @@ function render(event) {
   const denyStaff = Object.hasOwn(routes, section) && !signedIn();
   const valid = pages && Object.hasOwn(pages, id);
   document.title =
-    (home ? 'Events in Can Tho' : detail ? 'Event details' : valid ? pages[id][0] : 'Page not found') +
+    (home ? 'Live Events & Experiences' : detail ? 'Event details' : valid ? pages[id][0] : 'Page not found') +
     ' · Concordia';
   const barKind = member || home || detail ? 'community' : 'staff:' + section;
   const barKey = barKind + '|' + (signedIn() ? roleHome().split('/')[0] : 'guest');
@@ -155,7 +155,7 @@ function render(event) {
   document.body.dataset.page = home ? 'home' : id;
   if ($('#orb')) $('#orb').hidden = !signedIn();
   toggleMenu(false);
-  syncMemberBar(home ? 'home' : id, !home && signedIn());
+  syncMemberBar(home ? 'home' : id, signedIn());
 
   const canPatchMember = member && valid && id !== 'discover' && signedIn();
   const canPatchStaff = !member && !home && !detail && valid && !denyStaff && Object.hasOwn(routes, section);
@@ -201,11 +201,12 @@ function render(event) {
   apply();
   assignIds(patched ? $('.member-body, .workspace .content') || $('#main') : document);
   document.dispatchEvent(new Event('pagerendered'));
+  const changedPage = lastPage !== document.body.dataset.page;
   lastPage = document.body.dataset.page;
   const targetY = lastPage === 'discover' ? discoverY : 0;
   if (window.scrollY !== targetY) window.scrollTo({ top: targetY, behavior: 'instant' });
-  animateView($('#main'));
-  const tab = $('.page-heading nav [aria-current],aside .current');
+  animateView($('#main'), changedPage);
+  const tab = $('.section-switcher [aria-current], .page-heading nav [aria-current],aside .current');
   if (tab) {
     const nav = tab.parentElement;
     if (nav.scrollWidth > nav.clientWidth)
@@ -289,6 +290,19 @@ document.addEventListener(
   },
   { once: true },
 );
+// Start the largest image while the live catalog and account are being resolved.
+if (['', '#/', '#/main'].includes(location.hash)) {
+  $('#main').innerHTML = '<div class="home-opening" role="status">Loading events…</div>';
+  const cover = $('#home-hero')?.content.querySelector('.showcase-art .is-current');
+  if (cover) {
+    const preload = document.createElement('link');
+    preload.rel = 'preload';
+    preload.as = 'image';
+    preload.fetchPriority = 'high';
+    preload.href = cover.getAttribute('src');
+    document.head.append(preload);
+  }
+}
 await refreshCatalog();
 try {
   await restoreSession();

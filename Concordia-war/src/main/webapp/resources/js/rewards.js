@@ -525,6 +525,8 @@ function applyAchievements(root, rows) {
   if ($('#ach-daily-bonus', root)) {
     $('#ach-daily-bonus', root).textContent = `+${bestBonus} / day`;
   }
+  const activeFilter = $('[data-do="achFilter"][aria-selected="true"]', root);
+  if (activeFilter) actions.achFilter(activeFilter.dataset.id);
   paint();
 }
 
@@ -538,7 +540,12 @@ export async function mountAchievements() {
     progressCache = Array.isArray(rows) ? rows : [];
     applyAchievements(root, progressCache);
   } catch {
-    if (!progressCache && root.isConnected)
-      root.querySelectorAll('.milestone span').forEach((el) => (el.textContent = 'Unavailable'));
+    if (root.isConnected) {
+      if (!progressCache)
+        root.querySelectorAll('.ach-progress-text').forEach((el) => (el.textContent = 'Unavailable'));
+      $('#achievements-status', root).innerHTML =
+        `<div class="panel achievements-notice" role="alert">Unable to refresh milestones. ${btn('Retry', 'retryMilestones', '', 'outline')}</div>`;
+    }
   }
 }
+actions.retryMilestones = () => mountAchievements();
