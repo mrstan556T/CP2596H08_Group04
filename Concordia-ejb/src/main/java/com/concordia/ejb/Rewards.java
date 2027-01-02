@@ -283,6 +283,7 @@ VALUES(?,?,?,?,?,?,?,0,?,?,?,?,?)
             return status("RECORDED");
         }
         if (!d.role.equals("MEMBER")) return configure(d, op);
+        long receivedAt = System.currentTimeMillis();
         LocalDate day = LocalDate.now(VN);
         var member =
                 d.one(
@@ -303,7 +304,7 @@ VALUES(?,?,?,?,?,?,?,0,?,?,?,?,?)
         if (op.equals("rewards.daily")) {
             if (keys.contains("DAILY:" + day)) return status("ALREADY_CLAIMED");
             int earned = post(d, day, "DAILY_CHECKIN", "DAILY:" + day, daily, null, null, null);
-            return json("status", "CLAIMED", "coins", earned);
+            return json("status", "CLAIMED", "coins", earned, "balance", member.getInt("balance") + earned);
         }
         if (op.equals("rewards.inventory")) {
             var dates =
@@ -348,6 +349,12 @@ VALUES(?,?,?,?,?,?,?,0,?,?,?,?,?)
                     dailyBonus,
                     "playedToday",
                     playedToday.build(),
+                    "wheelSegments",
+                    parse(d.one(
+                                    "SELECT TOP 1 ContentJson content FROM MiniGameConfigs"
+                                            + " WHERE GameType='LUCKY_WHEEL' AND IsActive=1"
+                                            + " AND EventID IS NULL ORDER BY GameID DESC")
+                            .getString("content", "{}")).getJsonArray("segments"),
                     "games",
                     d.rows(
                             "SELECT DISTINCT GameType kind FROM MiniGameConfigs WHERE IsActive=1"
@@ -446,67 +453,101 @@ OUTPUT INSERTED.UserVoucherID id SELECT ?,RewardItemID,?,COALESCE(?,ExpiresAt),D
             return json("status", "REDEEMED", "code", code);
         }
         boolean start = op.equals("games.start");
-        check(start || op.equals("games.finish"));
-        int id = start ? 0 : Tokens.read(d, "game", d.s("roundId")).getInt("id");
-        String requestedKind =
-                start
-                        ? switch (d.s("game")) {
-                            case "WHEEL" -> GAMES[0];
-                            case "TRIVIA" -> GAMES[1];
-                            case "CROSSWORD" -> GAMES[2];
-                            default -> throw new IllegalArgumentException();
-                        }
-                        : "";
-        int selectedId = start && !d.s("gameId").isEmpty() ? d.id("gameId") : 0;
-        var row =
-                start
-                        ? selectedId > 0
-                                ? d.one(
-                                        "SELECT GameID id,GameType kind,ContentJson"
-                                            + " content,MaxRewardCoins cap FROM MiniGameConfigs"
-                                            + " WHERE GameID=? AND GameType=? AND IsActive=1 AND"
-                                            + " EventID IS NULL",
-                                        selectedId,
-                                        requestedKind)
-                                : d.one(
-                                        "SELECT TOP 1 GameID id,GameType kind,ContentJson"
-                                            + " content,MaxRewardCoins cap FROM MiniGameConfigs"
-                                            + " WHERE GameType=? AND IsActive=1 AND EventID IS"
-                                            + " NULL ORDER BY GameID DESC",
-                                        requestedKind)
-                        : d.one(
-                                "SELECT GameID id,GameType kind,ContentJson content,MaxRewardCoins"
-                                        + " cap FROM MiniGameConfigs WHERE GameID=? AND IsActive=1",
-                                id);
+        boolean answer = op.equals("games.answer"), checkWord = op.equals("games.checkWord");
+        check(start || answer || checkWord || op.equals("games.finish"));
+        JsonObject ticket = JsonValue.EMPTY_JSON_OBJECT;
+        if (!start) {
+            try {
+                ticket = Tokens.read(d, "game", d.s("roundId"));
+            } catch (IllegalArgumentException ex) {
+                return status("EXPIRED");
+            }
+        }
+        String requestedKind = start ? switch (d.s("game")) {
+            case "WHEEL" -> GAMES[0];
+            case "TRIVIA" -> GAMES[1];
+            case "CROSSWORD" -> GAMES[2];
+            default -> throw new IllegalArgumentException();
+        } : "";
+        int id = start ? d.s("gameId").isEmpty() ? 0 : d.id("gameId") : ticket.getInt("id");
+        var state = JsonValue.EMPTY_JSON_OBJECT;
+        if (requestedKind.equals(GAMES[1]) || ticket.containsKey("step")) {
+            if (keys.contains(GAMES[1] + ":" + day)) return status("LIMIT_REACHED");
+            state = QuizRound.current(d, day, start);
+            if (start && !state.isEmpty()) id = state.getInt("id");
+        }
+        String sql = "SELECT TOP 1 GameID id,GameType kind,ContentJson content,MaxRewardCoins cap"
+                + " FROM MiniGameConfigs WHERE IsActive=1 AND EventID IS NULL AND ";
+        var row = id > 0 ? d.one(sql + "GameID=?", id)
+                         : d.one(sql + "GameType=? ORDER BY GameID DESC", requestedKind);
         if (row.isEmpty()) return status("UNPUBLISHED");
         String kind = row.getString("kind"), key = kind + ":" + day;
+        check(!start || kind.equals(requestedKind));
         if (keys.contains(key)) return status("LIMIT_REACHED");
         id = row.getInt("id");
         var content = parse(row.getString("content"));
         var questions = content.getJsonArray("questions");
         var segments = content.getJsonArray("segments");
-        if (start) {
+        int max = Math.min(cap, row.getInt("cap"));
+        int index = 0, coins = 0, correct = 0;
+        String outcome = "COMPLETE";
+        if (kind.equals(GAMES[1])) {
+            if (start && state.isEmpty()) {
+                return QuizRound.present(d, QuizRound.next(d, id, 0), questions, max, false);
+            }
+            if (!start && (state.isEmpty() || !ticket.containsKey("step")
+                    || ticket.getInt("step") != state.getInt("step") || id != state.getInt("id")))
+                return status("STALE");
+            boolean timedOut = receivedAt >= state.getJsonNumber("deadline").longValue();
+            correct = state.getInt("correct");
+            if (!timedOut) {
+                if (start || (answer && !d.input.containsKey("choice")))
+                    return QuizRound.present(d, state, questions, max, false);
+                int choice;
+                if (answer) {
+                    choice = d.range("choice", 0, 3);
+                } else {
+                    // Older clients may still finish a one-question deck in a single submission.
+                    check(op.equals("games.finish") && questions.size() == 1);
+                    var answers = d.input.getJsonArray("answers");
+                    check(answers != null && answers.size() == 1);
+                    choice = Integer.parseInt(answers.getString(0));
+                    check(choice >= 0 && choice < 4);
+                }
+                if (Integer.toString(choice).equals(str(questions.getJsonObject(correct), "correct"))) {
+                    correct++;
+                    if (correct < questions.size())
+                        return QuizRound.present(d, QuizRound.next(d, id, correct), questions, max, true);
+                } else {
+                    outcome = "INCORRECT";
+                }
+            } else {
+                outcome = "TIMEOUT";
+            }
+            d.audit("QUIZ_ENDED", "MiniGameConfigs", id);
+            coins = max * correct / questions.size();
+        } else if (start) {
             var clean = Json.createArrayBuilder();
             if (questions != null)
                 for (var q : questions.getValuesAs(JsonObject.class))
                     clean.add(Json.createObjectBuilder(q).remove("answer").remove("correct"));
             return json(
-                    "roundId",
-                    Tokens.issue(d, "game", json("id", id)),
-                    "questions",
-                    clean.build(),
-                    "segments",
-                    segments);
-        }
-        int index = 0, coins = 0, correct = 0;
-        int max = Math.min(cap, row.getInt("cap"));
-        if (kind.equals(GAMES[0])) {
+                    "roundId", Tokens.issue(d, "game", json("id", id)),
+                    "questions", clean.build(), "segments", segments, "cap", max);
+        } else if (checkWord && kind.equals(GAMES[2])) {
+            var word = questions.getJsonObject(d.range("word", 0, questions.size() - 1));
+            String value = d.required("value", 25);
+            check(value.length() == word.getInt("length"));
+            return json("status", "CHECKED", "matches", value.equalsIgnoreCase(str(word, "correct")));
+        } else if (!op.equals("games.finish")) {
+            throw new IllegalArgumentException();
+        } else if (kind.equals(GAMES[0])) {
             int roll = Identity.RANDOM.nextInt(10000);
             while ((roll -= segments.getJsonObject(index).getInt("basisPoints")) >= 0) index++;
             coins = Math.min(max, segments.getJsonObject(index).getInt("coinReward"));
         } else {
             var answers = d.input.getJsonArray("answers");
-            check(answers.size() == questions.size());
+            check(answers != null && answers.size() == questions.size());
             for (int i = 0; i < answers.size(); i++) {
                 var q = questions.getJsonObject(i);
                 if (answers.getString(i).equalsIgnoreCase(str(q, "correct"))) correct++;
@@ -533,6 +574,18 @@ OUTPUT INSERTED.UserVoucherID id SELECT ?,RewardItemID,?,COALESCE(?,ExpiresAt),D
                 "FINISHED",
                 "coins",
                 earned,
+                "baseCoins",
+                coins,
+                "balance",
+                member.getInt("balance") + earned,
+                "outcome",
+                outcome,
+                "correctCount",
+                correct,
+                "total",
+                questions == null ? 0 : questions.size(),
+                "cap",
+                max,
                 "segmentIndex",
                 index,
                 "summary",

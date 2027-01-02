@@ -1,6 +1,7 @@
 import { actions, btn, ib, icon, modal, esc, $, paint } from './ui.js';
 import { request } from './gateway.js';
 import { signedIn, roleHome } from './auth.js';
+import { updateGamesHub } from './game-art.js';
 
 let cachedProfile = null;
 let profileRequest = null;
@@ -81,94 +82,12 @@ function applyAvatar(avatar, profile) {
 
 function applyRewardsBanner(el, data) {
   if (!el?.isConnected || !data) return;
-  const { games, playedToday, dailyBonus, balance, streak, dailyClaimed, dailyCheckinCoins, maxMiniGameRewardPerPlay, offers } = data;
-  const playedSet = new Set(Array.isArray(playedToday) ? playedToday : []);
-  if (Array.isArray(games)) {
-    let liveCount = 0;
-    let doneCount = 0;
-    document.querySelectorAll('[data-do=showGame]').forEach((b) => {
-      const kind = ['LUCKY_WHEEL', 'MILLIONAIRE', 'CROSSWORD'][Number(b.dataset.id)];
-      const live = games.some((g) => g.kind === kind);
-      const done = playedSet.has(kind);
-      if (live) liveCount++;
-      if (live && done) doneCount++;
-      b.disabled = !live;
-      b.dataset.played = String(done);
-      const small = b.querySelector('small');
-      const badge = b.querySelector('[data-game-badge]');
-      if (!live) {
-        if (small) small.textContent = 'Not published yet';
-        if (badge) {
-          badge.textContent = 'Unavailable';
-          badge.dataset.state = 'off';
-        }
-      } else if (done) {
-        if (small) small.textContent = 'Played today · Resets at midnight';
-        if (badge) {
-          badge.textContent = 'Played today';
-          badge.dataset.state = 'done';
-        }
-      } else if (badge) {
-        badge.textContent = 'Ready';
-        badge.dataset.state = 'ready';
-      }
-    });
-    const summaryEl = $('[data-played-summary]');
-    if (summaryEl)
-      summaryEl.textContent = liveCount ? `${doneCount} / ${liveCount} played today` : 'No games available';
-  }
-  const goalBox = $('[data-next-goal]');
-  if (goalBox && Number.isSafeInteger(balance) && Array.isArray(offers) && offers.length) {
-    const active = offers.filter((o) => o.stock > 0 && Number.isSafeInteger(o.cost) && o.cost > 0);
-    const nextLocked = active.filter((o) => o.cost > balance).sort((a, b) => a.cost - b.cost)[0];
-    const readyCount = active.filter((o) => o.cost <= balance).length;
-    if (nextLocked) {
-      const need = nextLocked.cost - balance;
-      const pct = Math.min(100, Math.round((balance / nextLocked.cost) * 100));
-      goalBox.innerHTML = `<div class="rewards-goal-meta"><span>Next goal: <strong>${esc(nextLocked.name)}</strong></span><small>${need} ${need === 1 ? 'coin' : 'coins'} away${readyCount ? ` · ${readyCount} ready now` : ''}</small></div><div class="occ-bar"><i style="width:${pct}%"></i></div>`;
-    } else if (readyCount) {
-      goalBox.innerHTML = `<span class="rewards-goal-text"><strong>${readyCount} ${readyCount === 1 ? 'voucher' : 'vouchers'} ready to claim</strong> with your balance.</span>`;
-    }
-  }
-  if ($('[data-checkin-coins]') && Number.isSafeInteger(dailyCheckinCoins) && dailyCheckinCoins >= 0)
-    $('[data-checkin-coins]').textContent = dailyCheckinCoins + ' coins';
-  if (
-    $('[data-base-coins]') &&
-    Number.isSafeInteger(maxMiniGameRewardPerPlay) &&
-    maxMiniGameRewardPerPlay >= 0
-  )
-    $('[data-base-coins]').textContent =
-      'up to ' +
-      maxMiniGameRewardPerPlay +
-      ' base coins' +
-      (Number.isSafeInteger(dailyBonus) && dailyBonus > 0 ? ` (+${dailyBonus} tier bonus)` : '');
-  if ($('[data-streak]') && Number.isSafeInteger(streak) && streak >= 0) {
-    $('[data-streak]').textContent = streak + '-day streak';
-    const dots = $('[data-streak-dots]');
-    if (dots) {
-      dots.innerHTML = Array.from(
-        { length: 7 },
-        (_, i) => `<i class="${i < Math.min(7, streak) ? 'lit' : ''}" title="Day ${i + 1}"></i>`,
-      ).join('');
-    }
-  }
-  const bonusPill = $('[data-tier-bonus-pill]');
-  if (bonusPill && Number.isSafeInteger(dailyBonus) && dailyBonus > 0) {
-    bonusPill.hidden = false;
-    bonusPill.textContent = `+${dailyBonus}/day bonus`;
-  }
-  const checkin = $('.rewards-bento [data-do=attendance]');
-  if (checkin) {
-    checkin.disabled = dailyClaimed === true;
-    checkin.textContent = dailyClaimed ? 'Checked in today' : 'Check in today';
-  }
-  if (el.isConnected && Number.isSafeInteger(balance) && balance >= 0) {
-    for (const value of document.querySelectorAll('[data-game-balance]'))
-      value.textContent = balance.toLocaleString('en-US');
-    if (el.matches('[data-coins]')) el.textContent = balance.toLocaleString('en-US');
+  const page = el.closest('.page-games');
+  if (page) updateGamesHub(page, data);
+  if (Number.isSafeInteger(data.balance) && data.balance >= 0 && !el.closest('.mg-wallet')?.querySelector('.mg-flying-coin')) {
+    el.textContent = data.balance.toLocaleString('en-US');
   }
 }
-
 export async function loadBalance() {
   const el = $('[data-coins],[data-game-balance]');
   const avatar = $('#me summary, a#me');

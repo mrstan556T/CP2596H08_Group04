@@ -9,323 +9,240 @@ const day = local({ month: 'short', day: 'numeric' }),
   time = local({ hour: 'numeric', minute: '2-digit' });
 const foot = () => $('#home-footer').innerHTML;
 const cover = (e) => e.bannerUrl ? `src="${esc(e.bannerUrl)}"` : 'hidden';
-function brandHero() {
-  const hero = $('#home-hero').content.firstElementChild.cloneNode(true);
-  if (isStaff()) {
-    $$('[data-do="creator"]', hero).forEach((el) => el.remove());
-  }
-  return hero.outerHTML;
-}
-let heroScrollCleanup = null;
-function mountDesignerHero(hero, getSlide) {
-  const canvas = hero.querySelector('.showcase-canvas');
-  if (!canvas) return () => {};
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return () => {};
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let w = 0, h = 0, raf = 0, alive = true, visible = true;
-  let mx = 0.5, my = 0.45, smx = 0.5, smy = 0.45, hasPointer = false, pStrength = 0;
-  const ripples = [];
 
-  // 3 understated designer studio palettes (Cool Silver-Sapphire, Pure Platinum, Warm Champagne)
-  const palettes = [
-    { line: [226, 236, 255], glow: [130, 172, 255], star: [242, 247, 255] },
-    { line: [236, 240, 248], glow: [200, 212, 232], star: [250, 252, 255] },
-    { line: [246, 224, 184], glow: [224, 170, 88], star: [255, 240, 206] },
-  ];
-  const curLine = [...palettes[0].line];
-  const curGlow = [...palettes[0].glow];
-  const curStar = [...palettes[0].star];
-
-  // Layered 3D depth luminous motes + soft optical bokeh
-  const motes = Array.from({ length: 64 }, (_, i) => {
-    const z = 0.28 + ((i * 37) % 72) / 100;
-    const bokeh = i < 10;
-    return {
-      x: ((i * 71 + 9) % 100) / 100,
-      y: ((i * 43 + 13) % 100) / 100,
-      vx: (((i * 29) % 100) - 50) * 0.0000042 * z,
-      vy: -(0.00005 + (i % 7) * 0.000018) * z,
-      z,
-      r: bokeh ? 18 + (i % 4) * 10 : 0.85 + z * 1.65,
-      phase: i * 0.83,
-      bokeh,
-      pushX: 0,
-      pushY: 0,
+// Reveal each photograph with a spotlight, a diagonal wipe or staggered scan lines.
+function revealPoster(image, direction, opening = false) {
+  const scene = image.dataset.scene;
+  const forward = direction > 0;
+  let clipPath;
+  if (scene === 'concert') {
+    clipPath = [`circle(${opening ? 28 : 0}% at 54% 58%)`, 'circle(85% at 54% 58%)'];
+  } else if (scene === 'relay') {
+    const edge = (x) => forward
+      ? `polygon(0 0, ${x + 18}% 0, ${x}% 100%, 0 100%)`
+      : `polygon(${x}% 0, 100% 0, 100% 100%, ${x - 18}% 100%)`;
+    clipPath = forward ? [edge(-18), edge(100)] : [edge(118), edge(0)];
+  } else {
+    const offsets = [24, 8, 32, 0, 20, 4, 28, 12];
+    const edge = (x) => {
+      const start = forward ? 0 : 100;
+      const points = offsets.map((delay, i) => {
+        const end = forward ? x - delay : 100 - x + delay;
+        return `${end}% ${i * 12.5}%, ${end}% ${(i + 1) * 12.5}%`;
+      });
+      return `polygon(${start}% 0, ${points.join(', ')}, ${start}% 100%)`;
     };
-  });
-
-  const resize = () => {
-    const r = hero.getBoundingClientRect();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    w = Math.max(1, Math.round(r.width));
-    h = Math.max(1, Math.round(r.height));
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  };
-
-  const lerp3 = (a, b, f) => {
-    a[0] += (b[0] - a[0]) * f;
-    a[1] += (b[1] - a[1]) * f;
-    a[2] += (b[2] - a[2]) * f;
-  };
-
-  const draw = (t) => {
-    if (!alive) return;
-    if (!visible) { raf = 0; return; }
-
-    smx += (mx - smx) * 0.085;
-    smy += (my - smy) * 0.085;
-    pStrength += ((hasPointer ? 1 : 0) - pStrength) * 0.07;
-
-    const pal = palettes[getSlide() % palettes.length];
-    lerp3(curLine, pal.line, 0.045);
-    lerp3(curGlow, pal.glow, 0.045);
-    lerp3(curStar, pal.star, 0.045);
-
-    // Sync CSS optical spotlight & grid reveal mask smoothly
-    hero.style.setProperty('--mx', `${(smx * 100).toFixed(2)}%`);
-    hero.style.setProperty('--my', `${(smy * 100).toFixed(2)}%`);
-    hero.style.setProperty('--lit', pStrength.toFixed(3));
-
-    ctx.clearRect(0, 0, w, h);
-    const px = smx * w, py = smy * h;
-    const timeSec = t * 0.00048;
-
-    // 1. Volumetric ambient studio light pool (subtle top-center + cursor beam)
-    const topLight = ctx.createRadialGradient(w * 0.5, -h * 0.1, 0, w * 0.5, h * 0.2, w * 0.62);
-    topLight.addColorStop(0, `rgba(${curGlow[0] | 0},${curGlow[1] | 0},${curGlow[2] | 0},0.13)`);
-    topLight.addColorStop(0.5, `rgba(${curGlow[0] | 0},${curGlow[1] | 0},${curGlow[2] | 0},0.03)`);
-    topLight.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = topLight;
-    ctx.fillRect(0, 0, w, h);
-
-    if (pStrength > 0.01) {
-      const beam = ctx.createRadialGradient(px, py, 0, px, py, 290);
-      beam.addColorStop(0, `rgba(${curStar[0] | 0},${curStar[1] | 0},${curStar[2] | 0},${(0.11 * pStrength).toFixed(3)})`);
-      beam.addColorStop(0.45, `rgba(${curGlow[0] | 0},${curGlow[1] | 0},${curGlow[2] | 0},${(0.055 * pStrength).toFixed(3)})`);
-      beam.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = beam;
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    // 2. Sculpted Liquid Silk Light Ribbons (reacting physically to cursor + click ripples)
-    const lines = 11;
-    const baseY = h * 0.58;
-    const stepX = Math.max(18, Math.round(w / 56));
-    for (let i = 0; i < lines; i++) {
-      const k = i / (lines - 1);
-      const bell = Math.sin(k * Math.PI);
-      const op = 0.045 + bell * 0.19;
-      const amp = (24 + k * 42) * (h / 540);
-      const freq = 0.0024 + k * 0.00042;
-      const speed = timeSec * (0.85 + k * 0.32) + k * 0.65;
-      const yOff = (k - 0.5) * h * 0.34;
-
-      ctx.beginPath();
-      for (let x = -stepX; x <= w + stepX; x += stepX) {
-        const nx = x / w;
-        const env = Math.sin(nx * Math.PI);
-        let y = baseY + yOff
-          + Math.sin(x * freq + speed) * amp * (0.38 + env * 0.65)
-          + Math.cos(x * freq * 0.54 - speed * 0.72) * (amp * 0.34);
-
-        if (pStrength > 0.01) {
-          const dx = x - px, dy = y - py;
-          const dist = Math.hypot(dx, dy);
-          if (dist < 250) {
-            const inf = Math.cos((dist / 250) * (Math.PI * 0.5));
-            y += (py - y) * inf * inf * 0.34 * pStrength;
-          }
-        }
-        for (const rp of ripples) {
-          const dx = x - rp.x * w;
-          const band = Math.abs(Math.abs(dx) - rp.r);
-          if (band < 75) {
-            y += Math.sin((1 - band / 75) * Math.PI) * 20 * rp.life * (i % 2 ? 1 : -1);
-          }
-        }
-        if (x === -stepX) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.strokeStyle = `rgba(${curLine[0] | 0},${curLine[1] | 0},${curLine[2] | 0},${op.toFixed(3)})`;
-      ctx.lineWidth = i === 5 ? 1.5 : 0.9;
-      ctx.stroke();
-    }
-
-    // 3. 3D Parallax Optical Motes, Soft Bokeh & Cursor Filaments
-    const pts = [];
-    for (const m of motes) {
-      if (!reduced) {
-        m.x = (m.x + m.vx + m.pushX + 1) % 1;
-        m.y = m.y + m.vy + m.pushY;
-        m.pushX *= 0.93;
-        m.pushY *= 0.93;
-        if (m.y < -0.08) m.y = 1.08;
-        if (m.y > 1.08) m.y = -0.08;
-      }
-      // Subtle 3D parallax opposite cursor
-      let sx = m.x * w + (0.5 - smx) * 28 * m.z;
-      let sy = m.y * h + (0.5 - smy) * 18 * m.z;
-      if (pStrength > 0.01 && !m.bokeh) {
-        const dx = px - sx, dy = py - sy;
-        const dist = Math.hypot(dx, dy);
-        if (dist < 200 && dist > 1) {
-          const pull = (1 - dist / 200) * 16 * m.z * pStrength;
-          sx += (dx / dist) * pull;
-          sy += (dy / dist) * pull;
-        }
-      }
-      const tw = 0.55 + 0.45 * Math.sin(t * 0.0019 + m.phase);
-      if (m.bokeh) {
-        const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, m.r);
-        g.addColorStop(0, `rgba(${curGlow[0] | 0},${curGlow[1] | 0},${curGlow[2] | 0},${(0.16 * tw).toFixed(3)})`);
-        g.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(sx, sy, m.r, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        pts.push({ x: sx, y: sy, r: m.r, z: m.z, tw });
-      }
-    }
-
-    // Fine luminous filaments weaving near cursor
-    if (pStrength > 0.02) {
-      ctx.lineWidth = 0.8;
-      for (let i = 0; i < pts.length; i++) {
-        const a = pts[i];
-        const dp = Math.hypot(a.x - px, a.y - py);
-        if (dp < 185) {
-          const op = (1 - dp / 185) * 0.3 * pStrength;
-          ctx.strokeStyle = `rgba(${curStar[0] | 0},${curStar[1] | 0},${curStar[2] | 0},${op.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(px, py);
-          ctx.stroke();
-        }
-      }
-    }
-
-    for (const p of pts) {
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(${curStar[0] | 0},${curStar[1] | 0},${curStar[2] | 0},${(p.tw * 0.78).toFixed(3)})`;
-      ctx.fill();
-    }
-
-    // 4. Concentric Optical Click Shockwaves
-    for (let i = ripples.length - 1; i >= 0; i--) {
-      const rp = ripples[i];
-      rp.r += 8;
-      rp.life *= 0.94;
-      if (rp.life < 0.02) { ripples.splice(i, 1); continue; }
-      ctx.beginPath();
-      ctx.arc(rp.x * w, rp.y * h, rp.r, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(${curStar[0] | 0},${curStar[1] | 0},${curStar[2] | 0},${(rp.life * 0.34).toFixed(3)})`;
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-    }
-
-    if (!reduced) raf = requestAnimationFrame(draw);
-  };
-
-  // Magnetic subtle pull on Hero CTA buttons
-  const magBtns = $$('.showcase-actions > :is(button, a)', hero);
-  const onBtnMove = (e) => {
-    if (reduced || e.pointerType !== 'mouse') return;
-    const b = e.currentTarget;
-    const r = b.getBoundingClientRect();
-    const dx = ((e.clientX - r.left) / r.width - 0.5) * 10;
-    const dy = ((e.clientY - r.top) / r.height - 0.5) * 6;
-    b.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
-  };
-  const onBtnLeave = (e) => { e.currentTarget.style.transform = ''; };
-  magBtns.forEach((b) => {
-    b.addEventListener('pointermove', onBtnMove, { passive: true });
-    b.addEventListener('pointerleave', onBtnLeave, { passive: true });
-  });
-
-  const onMove = (e) => {
-    if (e.pointerType !== 'mouse') return;
-    const r = hero.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    mx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-    my = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
-    hasPointer = true;
-  };
-  const onLeave = () => { hasPointer = false; };
-  const onClick = (e) => {
-    if (reduced || e.target.closest('button, a')) return;
-    const r = hero.getBoundingClientRect();
-    if (!r.width || !r.height) return;
-    const rx = (e.clientX - r.left) / r.width;
-    const ry = (e.clientY - r.top) / r.height;
-    ripples.push({ x: rx, y: ry, r: 10, life: 1 });
-    for (const m of motes) {
-      const dx = m.x - rx, dy = m.y - ry;
-      const d = Math.hypot(dx, dy);
-      if (d < 0.34 && d > 0.001) {
-        m.pushX += (dx / d) * 0.011;
-        m.pushY += (dy / d) * 0.011;
-      }
-    }
-  };
-  const io = new IntersectionObserver((entries) => {
-    visible = entries[0]?.isIntersecting ?? true;
-    if (visible && !reduced && !raf && alive) raf = requestAnimationFrame(draw);
-  });
-  io.observe(hero);
-  window.addEventListener('resize', resize, { passive: true });
-  hero.addEventListener('pointermove', onMove, { passive: true });
-  hero.addEventListener('pointerleave', onLeave, { passive: true });
-  hero.addEventListener('click', onClick);
-  resize();
-  if (reduced) draw(1800);
-  else raf = requestAnimationFrame(draw);
-  return () => {
-    alive = false;
-    io.disconnect();
-    window.removeEventListener('resize', resize);
-    hero.removeEventListener('pointermove', onMove);
-    hero.removeEventListener('pointerleave', onLeave);
-    hero.removeEventListener('click', onClick);
-    magBtns.forEach((b) => {
-      b.removeEventListener('pointermove', onBtnMove);
-      b.removeEventListener('pointerleave', onBtnLeave);
-    });
-    if (raf) cancelAnimationFrame(raf);
-  };
+    clipPath = [edge(0), edge(132)];
+  }
+  return image.parentElement.animate(
+    { clipPath, transform: [scene === 'concert' ? 'scale(1.14)' : 'scale(1.055)', 'scale(1)'] },
+    { duration: scene === 'relay' ? 860 : 1040, easing: 'cubic-bezier(.56,.05,.23,1)' },
+  );
 }
+
+// Finish the drag from the release point, keeping the outgoing photo on top.
+function settlePoster(image, offset, advance) {
+  const end = advance ? Math.sign(offset) * 100 : 0;
+  return image.parentElement.animate(
+    { transform: [`translateX(${offset}px)`, `translateX(${end}%)`], zIndex: [2, 2] },
+    { duration: advance ? 300 : 190, easing: 'cubic-bezier(.2,.8,.25,1)' },
+  );
+}
+
 function mountShowcase() {
-  if (heroScrollCleanup) { heroScrollCleanup(); heroScrollCleanup = null; }
   const hero = $('#hero-top');
-  if (!hero) return;
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const stopDesigner = mountDesignerHero(hero, () => 0);
-  let stopScroll = () => {};
-  if (!reduced) {
-    let scrollRaf = 0;
-    const updateScroll = () => {
-      scrollRaf = 0;
-      if (!document.body.contains(hero)) return;
-      const h = hero.offsetHeight || 540;
-      const p = Math.max(0, Math.min(1, window.scrollY / (h * 0.95)));
-      hero.style.setProperty('--hero-offset', `${(p * 30).toFixed(1)}px`);
-      hero.style.setProperty('--hero-story-y', `${(-p * 18).toFixed(1)}px`);
-      hero.style.setProperty('--hero-story-o', (1 - p * 0.6).toFixed(3));
-    };
-    const onScroll = () => { if (!scrollRaf) scrollRaf = requestAnimationFrame(updateScroll); };
-    window.addEventListener('scroll', onScroll, { passive: true });
-    updateScroll();
-    stopScroll = () => {
-      window.removeEventListener('scroll', onScroll);
-      if (scrollRaf) cancelAnimationFrame(scrollRaf);
-    };
+  const art = $('.showcase-art', hero);
+  const images = $$('img', art);
+  const heading = $('h1', hero);
+  const words = $$('span', heading);
+  const controls = $('.showcase-steps', hero);
+  const steps = $$('button', controls);
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let lights, requestedLights = false;
+  let active = 0;
+  let lastTap;
+  let reveal = reduced.matches ? null : revealPoster(images[0], 1, true);
+
+  function syncLights() {
+    const idle = reduced.matches || hero.matches('.is-paused, .is-hidden, .is-offscreen, .is-holding');
+    if (lights) lights.setScene(idle ? null : images[active]);
+    else if (!idle && !requestedLights) {
+      requestedLights = true;
+      import('./showcase-lights.js').then(({ showcaseLights }) => {
+        if (!hero.isConnected) return;
+        lights = showcaseLights();
+        syncLights();
+      }, () => console.warn('Hero lighting unavailable. Showing event photos.'));
+    }
   }
-  heroScrollCleanup = () => { stopDesigner(); stopScroll(); };
+
+  function pause(paused) {
+    hero.classList.toggle('is-paused', paused);
+    syncLights();
+    heading.setAttribute('aria-live', paused || reduced.matches ? 'polite' : 'off');
+    if (reduced.matches) controls.removeAttribute('aria-description');
+    else controls.setAttribute('aria-description', paused
+      ? 'Slideshow paused. Select the current slide to resume.'
+      : 'Double-click or double-tap to pause. Use Enter or Space to toggle playback.');
+  }
+
+  function show(index, dragX = 0) {
+    const next = (index + images.length) % images.length;
+    if (next === active) return;
+    const outgoing = images[active];
+    const direction = index < active ? -1 : 1;
+    reveal?.cancel();
+    hero.classList.toggle('is-sliding', dragX !== 0);
+    images.forEach((image, i) => {
+      image.classList.toggle('is-previous', i === active);
+      image.classList.toggle('is-current', i === next);
+      words[i].hidden = i !== next;
+      if (i === next) steps[i].setAttribute('aria-current', 'true');
+      else steps[i].removeAttribute('aria-current');
+    });
+    active = next;
+    syncLights();
+    if (!reduced.matches) {
+      reveal = dragX ? settlePoster(outgoing, dragX, true) : revealPoster(images[active], direction);
+    }
+  }
+
+  // A second tap on the same control or area pauses. A single tap resumes.
+  function tap(event, target) {
+    if (reduced.matches) return;
+    const twice = lastTap?.target === target && (event.detail === 2 ||
+      (event.timeStamp - lastTap.time < 450 && Math.hypot(event.clientX - lastTap.x, event.clientY - lastTap.y) < 32));
+    lastTap = twice ? null : { target, time: event.timeStamp, x: event.clientX, y: event.clientY };
+    pause(twice);
+  }
+
+  // The progress bar is the clock, so returning to the hero resumes at the same point.
+  controls.addEventListener('animationend', (event) => {
+    if (event.animationName === 'showcase-progress' && event.target === steps[active]) show(active + 1);
+  });
+  steps.forEach((step, i) => {
+    step.onclick = (event) => {
+      if (reduced.matches) return show(i);
+      if (event.detail === 0) {
+        lastTap = null;
+        if (i === active) pause(!hero.classList.contains('is-paused'));
+        else show(i);
+        return;
+      }
+      show(i);
+      tap(event, step);
+    };
+  });
+  hero.addEventListener('focusin', (event) => {
+    if (event.target.matches(':focus-visible')) pause(true);
+  });
+  controls.addEventListener('keydown', (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const keys = { ArrowLeft: active - 1, ArrowRight: active + 1, Home: 0, End: steps.length - 1 };
+    if (!Object.hasOwn(keys, event.key)) return;
+    event.preventDefault();
+    show(keys[event.key]);
+    steps[active].focus({ preventScroll: true });
+  });
+
+  let drag;
+  hero.addEventListener('pointerdown', (event) => {
+    if (drag || !event.isPrimary || event.button !== 0 || event.target.closest('button, a')) return;
+    hero.setPointerCapture(event.pointerId);
+    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, width: art.clientWidth, direction: 0, offset: 0 };
+    hero.classList.add('is-holding');
+    syncLights();
+  });
+
+  function followDrag(event) {
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.direction && Math.abs(dx) < Math.max(8, Math.abs(dy) * 1.3)) return;
+    const direction = -Math.sign(dx);
+    if (direction && direction !== drag.direction) {
+      lastTap = null;
+      drag.direction = direction;
+      reveal?.cancel();
+      const next = (active + direction + images.length) % images.length;
+      images.forEach((image, i) => image.classList.toggle('is-previous', i === next));
+    }
+    drag.offset = dx;
+    if (!reduced.matches) art.style.setProperty('--pull-x', `${dx}px`);
+  }
+
+  function endDrag(event) {
+    if (!drag || (event.type !== 'blur' && drag.id !== event.pointerId)) return;
+    const { id, x, y, width, direction, offset } = drag;
+    const released = event.type === 'pointerup';
+    // A canceled pointer or a blurred window may have no usable coordinates.
+    const dx = released ? event.clientX - x : offset;
+    const dy = released ? event.clientY - y : 0;
+    drag = null;
+    if (!released) {
+      lastTap = null;
+      if (hero.hasPointerCapture(id)) hero.releasePointerCapture(id);
+    }
+    hero.classList.remove('is-holding');
+    syncLights();
+    art.style.removeProperty('--pull-x');
+    if (released && Math.abs(dx) >= Math.max(Math.min(width * .12, 54), Math.abs(dy) * 1.3)) {
+      lastTap = null;
+      show(active - Math.sign(dx), dx);
+    } else if (direction && !reduced.matches) {
+      reveal = settlePoster(images[active], dx, false);
+    } else if (released && Math.hypot(dx, dy) < 8) {
+      tap(event, hero);
+    }
+  }
+
+  hero.addEventListener('pointerup', endDrag);
+  hero.addEventListener('pointercancel', endDrag);
+  hero.addEventListener('lostpointercapture', endDrag);
+  window.addEventListener('blur', endDrag);
+  hero.addEventListener('pointermove', (event) => {
+    if (drag) {
+      if (event.pointerId === drag.id) followDrag(event);
+      return;
+    }
+    if (reduced.matches || hero.classList.contains('is-paused') || event.pointerType !== 'mouse') return;
+    const rect = hero.getBoundingClientRect();
+    art.style.setProperty('--pan-x', `${(.5 - (event.clientX - rect.left) / rect.width) * 1.8}%`);
+    art.style.setProperty('--pan-y', `${(.5 - (event.clientY - rect.top) / rect.height) * 2.8}%`);
+  });
+  hero.addEventListener('pointerleave', () => {
+    art.style.removeProperty('--pan-x');
+    art.style.removeProperty('--pan-y');
+  });
+
+  const observer = new IntersectionObserver(([entry]) => {
+    hero.classList.toggle('is-offscreen', !entry.isIntersecting);
+    syncLights();
+  });
+  observer.observe(hero);
+  const onVisibility = () => {
+    hero.classList.toggle('is-hidden', document.hidden);
+    syncLights();
+  };
+  onVisibility();
+  const onMotion = () => {
+    reveal?.cancel();
+    pause(hero.classList.contains('is-paused'));
+  };
+  pause(false);
+  document.addEventListener('visibilitychange', onVisibility);
+  reduced.addEventListener('change', onMotion);
+  document.addEventListener('pagerendered', function cleanup() {
+    if (hero.isConnected) return;
+    reveal?.cancel();
+    lights?.setScene(null);
+    observer.disconnect();
+    window.removeEventListener('blur', endDrag);
+    document.removeEventListener('visibilitychange', onVisibility);
+    reduced.removeEventListener('change', onMotion);
+    document.removeEventListener('pagerendered', cleanup);
+  });
 }
+
 const locationOf = (e) =>
   e.online || e.format === 'ONLINE'
     ? 'Online'
@@ -367,13 +284,14 @@ function spotlight(lead, items, heading) {
 }
 export function home() {
   const { lead, items, heading } = lineup();
+  const picks = lead ? [lead, ...items] : [];
   const unavailable = catalogError
     ? empty('Unable to load events', 'Check your connection and try again.', 'cloud-off') + btn('Retry', 'retryCatalog', '', 'outline')
     : empty('No upcoming events yet', 'New dates will appear here as hosts publish events.', 'calendar-days');
   return (
-    brandHero() +
+    $('#home-hero').innerHTML +
     (lead ? spotlight(lead, items, heading) : `<section id="highlights" class="home-empty" role="status">${unavailable}</section>`) +
-    edition(lead ? [lead, ...items] : []) +
+    edition(picks) +
     foot()
   );
 }

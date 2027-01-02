@@ -1,26 +1,68 @@
 <ui:composition xmlns="http://www.w3.org/1999/xhtml"
                 xmlns:ui="jakarta.faces.facelets">
     <template id="home-hero">
-        <section id="hero-top" class="event-showcase" aria-label="Concordia">
+        <section id="hero-top" class="event-showcase cc-hero" aria-roledescription="carousel" aria-label="Events in Can Tho">
             <div class="showcase-art" aria-hidden="true">
-                <img src="resources/assets/brand-hero-1.svg" alt="" fetchpriority="high" class="is-current" />
-                <canvas class="showcase-canvas"></canvas>
+                <div class="showcase-frame">
+                    <img class="is-current" data-scene="concert" src="resources/assets/hero-concert.webp" alt="" fetchpriority="high" />
+                    <canvas width="960" height="641"></canvas>
+                </div>
+                <div class="showcase-frame">
+                    <img data-scene="relay" src="resources/assets/hero-track.webp" alt="" fetchpriority="low" decoding="async" />
+                    <canvas width="960" height="540"></canvas>
+                </div>
+                <div class="showcase-frame">
+                    <img data-scene="esports" src="resources/assets/hero-finals.webp" alt="" fetchpriority="low" decoding="async" />
+                    <canvas width="1920" height="907"></canvas>
+                </div>
             </div>
             <div class="showcase-story">
-                <div class="showcase-context">
-                    <span>Concordia</span>
-                </div>
-                <h1>
-                    <span><i class="hl"><b>Moments worth</b></i><i class="hl"><b>showing up for.</b></i></span>
+                <h1 aria-live="off" aria-atomic="true">
+                    <span>
+                        <b>Sing it</b>
+                        <b>Loud.
+                            <svg class="concert-wave" aria-hidden="true" viewBox="0 0 100 80">
+                                <path d="M5 34v12" />
+                                <path d="M20 23v34" />
+                                <path d="M35 7v66" />
+                                <path d="M50 20v40" />
+                                <path d="M65 12v56" />
+                                <path d="M80 27v26" />
+                                <path d="M95 35v10" />
+                            </svg>
+                        </b>
+                    </span>
+                    <span hidden="hidden">
+                        <b>Race as</b>
+                        <b>One.
+                            <svg class="relay-mark" aria-hidden="true" viewBox="0 0 100 80">
+                                <path d="M1 71 29 9H47L19 71Z" />
+                                <path d="M27 71 55 9H73L45 71Z" />
+                                <path d="M53 71 81 9H99L71 71Z" />
+                            </svg>
+                        </b>
+                    </span>
+                    <span hidden="hidden">
+                        <b>Play for</b>
+                        <b>Glory.
+                            <svg class="esports-cup" aria-hidden="true" viewBox="0 0 24 22">
+                                <path fill-rule="evenodd" d="M6 1H18V3H22V9H20V11H17V12H15V14H13V17H16V19H18V21H6V19H8V17H11V14H9V12H7V11H4V9H2V3H6ZM6 5H4V8H6ZM18 5V8H20V5ZM11 4V6H9V8H11V10H13V8H15V6H13V4Z" />
+                            </svg>
+                        </b>
+                    </span>
                 </h1>
-                <div class="showcase-sub">
-                    <p>Curated gatherings, effortless tickets, and real-world connection.</p>
-                </div>
                 <div class="showcase-actions">
-                    <button type="button" data-do="cityCategory" data-id="">Explore events <i data-lucide="arrow-right"></i></button>
-                    <button type="button" data-do="creator"><i data-lucide="plus"></i>Create event</button>
+                    <button type="button" data-do="cityCategory" data-id="">
+                        Explore events <i data-lucide="arrow-right" aria-hidden="true"></i>
+                    </button>
                 </div>
             </div>
+            <div class="showcase-controls showcase-steps" role="group" aria-label="Choose a slide">
+                <button type="button" aria-label="Live music" aria-current="true"></button>
+                <button type="button" aria-label="Sports festival"></button>
+                <button type="button" aria-label="Esports tournament"></button>
+            </div>
+            <a class="sr-only" href="resources/assets/hero-credits.txt" rel="license">Photo credits</a>
         </section>
     </template>
     <template id="home-footer">

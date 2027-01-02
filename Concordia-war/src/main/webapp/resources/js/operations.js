@@ -287,26 +287,59 @@ const toolsCopy = {
   ],
 };
 export const eventTools = (id) =>
-  `<section class="panel host-tool-panel">
-    <div class="host-tool-picker-bar">
-      <label class="host-event-select"><span>Hosted event</span><select name="hostedEvent" disabled><option value="">Select event</option></select></label>
-      <div id="host-event-chips" class="host-event-chips"></div>
+  `<div class="host-desk ev-pane-in">
+    <div class="ev-hero-bar ev-tool-hero">
+      <span class="ev-hero-arc-o" aria-hidden="true"></span>
+      <span class="ev-hero-arc-b" aria-hidden="true"></span>
+      <div class="ev-hero-stats">
+        <div class="ev-hero-stat">
+          <label class="ev-hero-select-wrap">
+            <span class="sr-only">Hosted event</span>
+            <select name="hostedEvent" disabled><option value="">Select event</option></select>
+          </label>
+        </div>
+        <div id="host-event-chips" class="host-event-chips"></div>
+      </div>
+      <div class="ev-hero-actions" id="host-event-hero-cta"></div>
     </div>
     <div id="guest-tools" data-mode="${id}" role="region" aria-label="Event tools"><div class="cc-skel-card" aria-label="Loading event tools"></div></div>
-  </section>` +
-  (id === 'hostReports'
-    ? reports(['Free and paid tickets', 'Occupancy', 'Registrations, check-ins and no-shows'], 'Event analytics')
-    : '');
+    ${id === 'hostReports' ? reports(['Free and paid tickets', 'Occupancy', 'Registrations, check-ins and no-shows'], 'Event analytics') : ''}
+  </div>`;
 actions.jumpHostTool = (spec) => {
   const [mode, eid] = String(spec || '').split(':');
   if (eid) selectedId = eid;
   if (mode) actions.navigate('member/' + mode);
 };
+
+const evMonFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', month: 'short' });
+const evDayFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', day: 'numeric' });
+const evWkFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short' });
+let hostStatusMode = 'ALL';
+let hostSearchQuery = '';
+let hostPage = 1;
+const HOST_PAGE_SIZE = 10;
+
+function evPageSlots(page, totalPages) {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+  const s = new Set([1, totalPages, page, page - 1, page + 1].filter((n) => n >= 1 && n <= totalPages));
+  const sorted = [...s].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
 function syncHostKpis(rows) {
+  const totalEl = $('[data-ev-stat-total]');
+  const regsEl = $('[data-ev-stat-regs]');
+  const regs = rows.reduce((s, e) => s + (Number(e.registrationCount) || 0), 0);
+  if (totalEl) totalEl.textContent = `${rows.length} ${rows.length === 1 ? 'event' : 'events'}`;
+  if (regsEl) regsEl.textContent = `${regs.toLocaleString('en-US')} booked`;
   const el = $('#host-kpis');
   if (!el) return;
   const approved = rows.filter((e) => ['APPROVED', 'PUBLISHED'].includes(e.status)).length;
-  const regs = rows.reduce((s, e) => s + (Number(e.registrationCount) || 0), 0);
   const reqs = rows.reduce((s, e) => s + (Number(e.requests) || 0), 0);
   el.innerHTML = `
     <div class="kpi-tile"><small>Total events</small><strong>${rows.length}</strong><span>Created &amp; assigned</span></div>
@@ -314,6 +347,111 @@ function syncHostKpis(rows) {
     <div class="kpi-tile"><small>Registrations</small><strong>${regs.toLocaleString('en-US')}</strong><span>Across hosted events</span></div>
     <div class="kpi-tile"><small>Pending requests</small><strong${reqs > 0 ? ' class="num-warn"' : ''}>${reqs}</strong><span>Awaiting approval</span></div>`;
 }
+
+function renderHostedCardsHtml(rows) {
+  const q = hostSearchQuery.trim().toLowerCase();
+  const filtered = rows.filter((e) => {
+    const st = String(e.status || '');
+    const matchStatus =
+      hostStatusMode === 'ALL' ||
+      (hostStatusMode === 'APPROVED' && ['APPROVED', 'PUBLISHED'].includes(st)) ||
+      (hostStatusMode === 'PENDING_REVIEW' && ['PENDING_REVIEW', 'CHANGES_REQUESTED'].includes(st)) ||
+      (hostStatusMode === 'CANCELLED' && ['CANCELLED', 'REJECTED', 'REMOVED', 'POSTPONED'].includes(st));
+    const matchQ = !q || `${e.title || ''} ${e.venue || ''} ${status(st)}`.toLowerCase().includes(q);
+    return matchStatus && matchQ;
+  });
+
+  if (!rows.length) {
+    return `<div class="ev-empty-v6">
+      <h3>No hosted events yet</h3>
+      <p>Publish your first event to manage guests and check-in.</p>
+      <a class="ev-btn-az" href="#/member/create">Create event</a>
+    </div>`;
+  }
+
+  if (!filtered.length) {
+    return `<div class="ev-empty-v6">
+      <h3>No matching hosted events</h3>
+      <p>Try another title or filter.</p>
+      <button type="button" class="ev-btn-az" data-do="resetHostFilters">Show all events</button>
+    </div>`;
+  }
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / HOST_PAGE_SIZE));
+  if (hostPage > totalPages) hostPage = totalPages;
+  const start = (hostPage - 1) * HOST_PAGE_SIZE;
+  const slice = filtered.slice(start, start + HOST_PAGE_SIZE);
+
+  const cards = slice
+    .map((e) => {
+      const dt = new Date(e.startDate);
+      const reg = Number(e.registrationCount) || 0;
+      const cap = Number(e.maxCapacity) || 0;
+      const pct = cap > 0 ? Math.min(100, Math.round((reg / cap) * 100)) : 0;
+      const isPaid = Number(e.ticketPrice) > 0;
+      const priceTag = isPaid
+        ? `Paid · $${Number(e.ticketPrice).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : 'Free';
+      const isLive = ['APPROVED', 'PUBLISHED'].includes(e.status);
+      const stubKind = !isLive ? 'muted' : isPaid ? 'vm' : 'az';
+      const titleEl = isLive
+        ? `<a class="ev-pass-title" href="#/events/${encodeURIComponent(e.id)}">${esc(e.title)}</a>`
+        : `<strong class="ev-pass-title">${esc(e.title)}</strong>`;
+      return `<article class="ev-pass-card" data-kind="${stubKind}">
+        <div class="ev-pass-stub" aria-hidden="true">
+          <span class="ev-pass-mon">${esc(evMonFmt.format(dt))}</span>
+          <strong class="ev-pass-day">${esc(evDayFmt.format(dt))}</strong>
+          <span class="ev-pass-wk">${esc(evWkFmt.format(dt))}</span>
+        </div>
+        <div class="ev-pass-main">
+          <div class="ev-pass-top">
+            ${titleEl}
+            <span class="status-badge" data-tone="${hostStatusTone(e.status)}">${esc(status(e.status))}</span>
+            <span class="ev-price-chip${isPaid ? ' is-paid' : ''}">${esc(priceTag)}</span>
+          </div>
+          <div class="ev-pass-meta">
+            <span class="ev-meta-item">${esc(date(e.startDate))} · GMT+7</span>
+            <span class="ev-att-wrap">
+              <strong>${reg}</strong><span>/ ${cap || '—'}</span>
+              <span class="ev-att-track"><i style="width:${pct}%"></i></span>
+            </span>
+            ${e.note ? `<span class="ev-note-snip" title="${esc(e.note)}">Note: ${esc(e.note.length > 42 ? e.note.slice(0, 40) + '…' : e.note)}</span>` : ''}
+          </div>
+        </div>
+        <div class="ev-pass-actions">
+          ${isLive ? `<button type="button" class="${isPaid ? 'ev-btn-vm' : 'ev-btn-az'}" data-do="jumpHostTool" data-id="checkin:${esc(e.id)}">Check-in</button>` : ''}
+          <button type="button" class="outline ev-btn-out" data-do="jumpHostTool" data-id="attendees:${esc(e.id)}">Guests</button>
+          <button type="button" class="outline ev-btn-out" data-do="jumpHostTool" data-id="hostReports:${esc(e.id)}">Stats</button>
+          ${e.status === 'CHANGES_REQUESTED' || e.canEdit ? `<button type="button" class="outline ev-btn-out" data-do="reviseEvent" data-id="${esc(e.id)}">Revise</button>` : ''}
+          ${e.requests ? `<button type="button" class="outline ev-btn-out" data-do="viewRequests" data-id="${esc(e.id)}">Requests (${e.requests})</button>` : ''}
+          ${e.attendanceClosed ? `<button type="button" class="outline ev-btn-out" data-do="eventReviews" data-id="${esc(e.id)}">Reviews</button>` : ''}
+          ${canCancelEvent(e) ? `<button type="button" class="ev-btn-danger" data-do="cancelHosted" data-id="${esc(e.id)}">Cancel</button>` : ''}
+        </div>
+      </article>`;
+    })
+    .join('');
+
+  const pager =
+    filtered.length > HOST_PAGE_SIZE
+      ? `<div class="ev-pager" aria-label="Hosted events pagination">
+          <span class="ev-pager-info">Showing <strong>${start + 1}–${Math.min(start + HOST_PAGE_SIZE, filtered.length)}</strong> of <strong>${filtered.length}</strong> events</span>
+          <div class="ev-pager-nav">
+            <button type="button" class="ev-pg-btn" data-do="hostPage" data-id="${hostPage - 1}" ${hostPage <= 1 ? 'disabled' : ''}>Prev</button>
+            <div class="ev-pg-nums">${evPageSlots(hostPage, totalPages)
+              .map((slot) =>
+                slot === '…'
+                  ? '<span class="ev-pg-gap" aria-hidden="true">…</span>'
+                  : `<button type="button" class="ev-pg-num" data-do="hostPage" data-id="${slot}" aria-current="${slot === hostPage ? 'page' : 'false'}">${slot}</button>`,
+              )
+              .join('')}</div>
+            <button type="button" class="ev-pg-btn" data-do="hostPage" data-id="${hostPage + 1}" ${hostPage >= totalPages ? 'disabled' : ''}>Next</button>
+          </div>
+        </div>`
+      : '';
+
+  return `<div class="ev-pass-list">${cards}</div>${pager}`;
+}
+
 function renderHosting(target, hosting, root, rawRows) {
   const rows = rawRows.filter(
     (e) =>
@@ -326,59 +464,26 @@ function renderHosting(target, hosting, root, rawRows) {
   if (hosting) {
     syncHostKpis(rows);
     const bar = rows.length
-      ? `<div class="table-toolbar smart-bar host-events-bar" data-dirty="false">
-          <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Search hosted events" placeholder="Search hosted events…"></div>
-          <div class="seg-tabs host-status-pills" role="tablist" aria-label="Filter hosted events by status">
-            ${[
-              ['ALL', 'All'],
-              ['APPROVED', 'Live / Approved'],
-              ['PENDING_REVIEW', 'Pending'],
-              ['CANCELLED', 'Cancelled'],
-            ]
-              .map(([k, lbl], i) => `<button type="button" role="tab" data-do="hostStatusFilter" data-id="${k}" aria-selected="${!i}">${lbl}</button>`)
-              .join('')}
+      ? `<div class="ev-ctrl-bar">
+          <div class="ev-ctrl-l">
+            <h2>Hosted events</h2>
+            <div class="quick-filter-pills host-status-pills" role="tablist" aria-label="Filter hosted events by status">
+              ${[
+                ['ALL', 'All'],
+                ['APPROVED', 'Live / Approved'],
+                ['PENDING_REVIEW', 'Pending'],
+                ['CANCELLED', 'Cancelled'],
+              ]
+                .map(([k, lbl]) => `<button type="button" role="tab" data-do="hostStatusFilter" data-id="${k}" aria-selected="${hostStatusMode === k}">${lbl}</button>`)
+                .join('')}
+            </div>
           </div>
-          <span class="toolbar-meta" data-row-count>${rows.length} ${rows.length === 1 ? 'event' : 'events'}</span>
+          <div class="ev-ctrl-r">
+            <div class="smart-search ev-search-pill">${icon('search', 14)}<input type="search" name="hostSearch" aria-label="Search hosted events" placeholder="Search hosted events…" value="${esc(hostSearchQuery)}"></div>
+          </div>
         </div>`
       : '';
-    return (
-      bar +
-      table(
-        ['Event', 'Starts (GMT+7)', 'Attendance', 'Status', 'Actions'],
-        rows.map((e) => {
-          const reg = Number(e.registrationCount) || 0;
-          const cap = Number(e.maxCapacity) || 0;
-          const pct = cap > 0 ? Math.min(100, Math.round((reg / cap) * 100)) : 0;
-          const priceTag = Number(e.ticketPrice) > 0 ? `$${Number(e.ticketPrice).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Free';
-          const thumb = e.bannerUrl
-            ? `<img class="host-row-thumb" src="${esc(e.bannerUrl)}" alt="" loading="lazy">`
-            : `<span class="host-row-thumb host-row-thumb-fallback">${icon('calendar', 16)}</span>`;
-          const titleEl = ['APPROVED', 'PUBLISHED'].includes(e.status)
-            ? `<a class="event-title-link" href="#/events/${encodeURIComponent(e.id)}">${esc(e.title)}</a>`
-            : `<strong>${esc(e.title)}</strong>`;
-          return [
-            `<div class="host-event-cell" data-host-status="${esc(e.status)}">${thumb}<div class="host-event-meta">${titleEl}<span class="host-event-sub"><span class="micro-pill">${esc(priceTag)}</span>${e.note ? `<span class="host-note-snip" title="${esc(e.note)}">${esc(e.note.length > 36 ? e.note.slice(0, 34) + '…' : e.note)}</span>` : ''}</span></div></div>`,
-            `<span class="cell-nowrap">${date(e.startDate)}</span>`,
-            `<div class="occ-cell"><div class="occ-head"><strong>${reg}</strong><span>/ ${cap || '—'} (${pct}%)</span></div><div class="occ-bar"><i style="width:${pct}%"></i></div></div>`,
-            `<span class="status-badge" data-tone="${hostStatusTone(e.status)}">${esc(status(e.status))}</span>`,
-            `<div class="cell-actions">${
-              btn('Guests', 'jumpHostTool', 'attendees:' + e.id, 'outline tool-mini-btn') +
-              (['APPROVED', 'PUBLISHED'].includes(e.status) ? btn('Check-in', 'jumpHostTool', 'checkin:' + e.id, 'outline tool-mini-btn') : '') +
-              btn('Stats', 'jumpHostTool', 'hostReports:' + e.id, 'outline tool-mini-btn') +
-              (e.status === 'CHANGES_REQUESTED' || e.canEdit ? btn('Revise', 'reviseEvent', e.id) : '') +
-              (e.requests ? btn('Requests (' + e.requests + ')', 'viewRequests', e.id, 'outline tool-mini-btn host-req-btn') : '') +
-              (e.attendanceClosed ? btn('Reviews', 'eventReviews', e.id) : '') +
-              (canCancelEvent(e) ? btn('Cancel', 'cancelHosted', e.id, 'danger-outline tool-mini-btn') : '')
-            }</div>`,
-          ];
-        }),
-        empty(
-          'No hosted events yet',
-          'Publish your first event to track reviews, registrations and payouts.',
-          'calendar-plus',
-        ) + '<div class="center"><a class="new-event" href="#/member/create">Create event</a></div>',
-      )
-    );
+    return `${bar}<div id="hosted-cards-root">${renderHostedCardsHtml(rows)}</div>`;
   }
   const picker = $('[name=hostedEvent]');
   if (picker) {
@@ -388,11 +493,12 @@ function renderHosting(target, hosting, root, rawRows) {
         .map((e) => `<option value="${esc(e.id)}">${esc(e.title)} · ${date(e.startDate)}</option>`)
         .join('');
     picker.disabled = !rows.length;
+    const preferred = rows.find((e) => ['APPROVED', 'PUBLISHED'].includes(e.status)) || rows[0];
     const autoPick =
       rows.some((e) => String(e.id) === selectedId)
         ? selectedId
-        : ['hostReports', 'attendees', 'checkin'].includes(root?.dataset.mode) && rows.length
-          ? String(rows[0].id)
+        : ['hostReports', 'attendees', 'checkin'].includes(root?.dataset.mode) && preferred
+          ? String(preferred.id)
           : '';
     if (autoPick) {
       selectedId = autoPick;
@@ -451,14 +557,21 @@ changes.hostedEvent = (picker) => {
   selectedId = picker.value;
   const event = events.find((e) => String(e.id) === selectedId);
   const chips = $('#host-event-chips');
+  const heroCta = $('#host-event-hero-cta');
   if (chips) {
     chips.innerHTML = event
-      ? `<span class="status-badge" data-tone="${hostStatusTone(event.status)}">${esc(status(event.status))}</span>
-         <span class="micro-pill">${Number(event.registrationCount) || 0} / ${Number(event.maxCapacity) || '—'} booked</span>
-         ${root.dataset.mode === 'hostReports' && event.startDate ? `<span class="micro-pill">${icon('calendar', 12)} ${date(event.startDate)}</span>` : ''}
-         ${['APPROVED', 'PUBLISHED'].includes(event.status) ? `<a class="viz-jump-btn" href="#/events/${encodeURIComponent(event.id)}">Public page ${icon('arrow-up-right', 13)}</a>` : ''}`
+      ? `<span class="ev-hero-sep" aria-hidden="true"></span>
+         <div class="ev-hero-stat"><div><small>Booked</small><strong>${Number(event.registrationCount) || 0} / ${Number(event.maxCapacity) || '—'}</strong></div></div>
+         <span class="ev-hero-sep" aria-hidden="true"></span>
+         <div class="ev-hero-stat"><div><small>Status</small><strong>${esc(status(event.status))}</strong></div></div>`
       : '';
     paint();
+  }
+  if (heroCta) {
+    heroCta.innerHTML =
+      event && ['APPROVED', 'PUBLISHED'].includes(event.status)
+        ? `<a class="ev-hero-cta" href="#/events/${encodeURIComponent(event.id)}">Public page</a>`
+        : '';
   }
   if (!event) return put(root, '<p>Select an event to continue.</p>');
   if (root.dataset.mode === 'hostReports') {
@@ -472,9 +585,8 @@ changes.hostedEvent = (picker) => {
       guests = event.isHelper
         ? rows.map(({ displayName, ticketLabel, status }) => ({ displayName, ticketLabel, status }))
         : rows;
-      const admittedCount = guests.filter((g) => g.status === 'ADMITTED').length;
-      const validCount = guests.filter((g) => ['VALID', 'CONFIRMED'].includes(g.status)).length;
-      return `<div class="attendees-toolbar"><div class="smart-search">${icon('search', 15)}<input type="search" name="guestQuery" aria-label="Find a guest" placeholder="Search guest or ticket…"></div><div class="seg-tabs guest-status-pills" role="tablist" aria-label="Filter guests"><button type="button" role="tab" data-do="guestStatusFilter" data-id="ALL" aria-selected="true">All <span class="tab-count">${guests.length}</span></button><button type="button" role="tab" data-do="guestStatusFilter" data-id="VALID" aria-selected="false">Not checked in <span class="tab-count">${validCount}</span></button><button type="button" role="tab" data-do="guestStatusFilter" data-id="ADMITTED" aria-selected="false">Checked in <span class="tab-count">${admittedCount}</span></button></div>${event.isHelper ? '' : `<div class="row">${btn('Helpers', 'helperAccess', '', 'outline')}${event.attendanceClosed ? '' : (Date.now() >= Date.parse(event.endDate) && Date.now() < Date.parse(event.endDate) + 1800000 ? btn('Close attendance', 'closeAttendance', '', 'primary') : '') + btn('Undo', 'undoEntry', '', 'outline')}${btn('Export', 'rosterDownload', '', 'outline')}</div>`}</div><div id="guest-list">${guestList('')}</div>`;
+      guestPage = 1;
+      return `<section class="panel ev-roster-panel"><div class="attendees-toolbar"><div class="smart-search ev-search-pill">${icon('search', 15)}<input type="search" name="guestQuery" aria-label="Find a guest" placeholder="Search guest or ticket…"></div><div class="quick-filter-pills guest-status-pills" role="tablist" aria-label="Filter guests"><button type="button" role="tab" data-do="guestStatusFilter" data-id="ALL" aria-selected="true">All</button><button type="button" role="tab" data-do="guestStatusFilter" data-id="VALID" aria-selected="false">Not checked in</button><button type="button" role="tab" data-do="guestStatusFilter" data-id="ADMITTED" aria-selected="false">Checked in</button></div>${event.isHelper ? '' : `<div class="ev-roster-actions">${btn('Helpers', 'helperAccess', '', 'outline ev-btn-out')}${event.attendanceClosed ? '' : (Date.now() >= Date.parse(event.endDate) && Date.now() < Date.parse(event.endDate) + 1800000 ? btn('Close attendance', 'closeAttendance', '', 'ev-btn-az') : '') + btn('Undo', 'undoEntry', '', 'outline ev-btn-out')}${btn('Export CSV', 'rosterDownload', '', 'outline ev-btn-out')}</div>`}</div><div id="guest-list">${guestList('')}</div></section>`;
     });
   } else {
     const allowed = admissionAllowed(event);
@@ -482,10 +594,11 @@ changes.hostedEvent = (picker) => {
       event.checkinStart && event.checkinEnd
         ? `${date(event.checkinStart)} – ${date(event.checkinEnd)} (GMT+7)`
         : 'Opens 1 hour before event start';
+    const isCancelled = ['CANCELLED', 'CANCELED'].includes(event.status);
     const leftHtml = allowed
       ? `<div class="checkin-gate-pane">
-          <h2>Live ticket scanner</h2>
-          <p>Scan a guest’s QR code with your camera or enter their ticket code manually.</p>
+          <div class="checkin-pane-head"><h2>Live ticket scanner</h2><span class="status-badge" data-tone="ok">Open</span></div>
+          <p>Scan a QR code or enter the ticket code.</p>
           ${form(
             'checkIn',
             field(
@@ -496,28 +609,25 @@ changes.hostedEvent = (picker) => {
               'required autocomplete="off" maxlength="512" placeholder="Paste or scan ticket code…"',
             ) +
               ('BarcodeDetector' in window && navigator.mediaDevices?.getUserMedia
-                ? btn(icon('camera', 15) + ' Open camera', 'scanTicket', '', 'outline')
+                ? btn(icon('camera', 15) + ' Open camera', 'scanTicket', '', 'outline ev-btn-out')
                 : ''),
             'Check in guest',
           )}
         </div>`
       : `<div class="checkin-gate-pane checkin-closed-pane">
-          <span class="checkin-state-icon">${icon('clock', 22)}</span>
-          <h2>Doors not open yet</h2>
-          <p>Admission opens automatically during your configured check-in window.</p>
-          <div class="checkin-window-pill">${icon('calendar', 14)}<span>${esc(windowText)}</span></div>
-          <div class="row" style="margin-top:12px;gap:8px">${btn(icon('users', 14) + ' View attendees', 'jumpHostTool', 'attendees:' + event.id, 'outline')}</div>
+          <h2>${isCancelled ? 'Event cancelled' : 'Doors not open yet'}</h2>
+          <p>${isCancelled ? 'This event has been cancelled.' : 'Admission opens during the check-in window.'}</p>
+          <div class="checkin-window-pill"><span>${esc(windowText)}</span></div>
+          <div class="checkin-pane-foot">${btn('View attendees', 'jumpHostTool', 'attendees:' + event.id, 'outline ev-btn-out')}</div>
         </div>`;
     const rightHtml = `<aside class="checkin-telemetry-pane">
       <h2>Gate status</h2>
       <dl class="checkin-facts">
-        <div><dt>Door status</dt><dd><span class="status-badge" data-tone="${allowed ? 'ok' : 'warn'}">${allowed ? 'Open for admission' : 'Closed'}</span></dd></div>
-        <div><dt>Registered guests</dt><dd><strong>${Number(event.registrationCount) || 0}</strong> / ${Number(event.maxCapacity) || '—'}</dd></div>
+        <div><dt>Door status</dt><dd><span class="status-badge" data-tone="${allowed ? 'ok' : 'warn'}">${allowed ? 'Open' : 'Closed'}</span></dd></div>
         <div><dt>Window</dt><dd>${esc(windowText)}</dd></div>
       </dl>
       <ul class="checkin-rules">
-        <li>${icon('shield-check', 14)}<span>Duplicate scans and self check-ins are blocked automatically.</span></li>
-        <li>${icon('users', 14)}<span>Assigned event helpers can also scan tickets from their account.</span></li>
+        <li>Duplicate scans and self check-ins are blocked.</li>
       </ul>
     </aside>`;
     put(root, `<div class="checkin-console-grid">${leftHtml}${rightHtml}</div>`);
@@ -640,33 +750,66 @@ function guestStatusLabel(s) {
     .replace(/^\w/, (c) => c.toUpperCase());
 }
 let guestStatusMode = 'ALL';
+let guestPage = 1;
+const GUEST_PAGE_SIZE = 10;
 function guestList(query) {
   const needle = query.trim().toLowerCase();
-  return table(
-    ['Guest', 'Ticket', 'Status', ''],
-    guests.flatMap((r, i) => {
-      if (guestStatusMode === 'VALID' && !['VALID', 'CONFIRMED'].includes(r.status)) return [];
-      if (guestStatusMode === 'ADMITTED' && !['ADMITTED', 'CHECKED_IN'].includes(r.status)) return [];
-      if (![r.displayName, r.ticketLabel, r.status].join(' ').toLowerCase().includes(needle)) return [];
-      return [
-        [
-          `<div class="guest-name-cell"><span class="guest-avatar">${esc((r.displayName || '?').slice(0, 1).toUpperCase())}</span><strong>${esc(r.displayName)}</strong></div>`,
-          `<code class="voucher-code">#${esc(r.ticketLabel)}</code>`,
-          `<span class="status-badge" data-tone="${guestTone(r.status)}">${esc(guestStatusLabel(r.status))}</span>`,
-          !events.find((e) => String(e.id) === selectedId)?.isHelper &&
-          r.status === 'PENDING_APPROVAL' &&
-          r.id &&
-          r.version != null
-            ? btn('Review', 'guestDecision', i)
-            : '',
-        ],
-      ];
-    }),
-    needle || guestStatusMode !== 'ALL' ? '<p>No matching guests.</p>' : '<p>No guests yet.</p>',
+  const isHelper = !!events.find((e) => String(e.id) === selectedId)?.isHelper;
+  const matched = guests
+    .map((r, origIdx) => ({ r, origIdx }))
+    .filter(({ r }) => {
+      if (guestStatusMode === 'VALID' && !['VALID', 'CONFIRMED'].includes(r.status)) return false;
+      if (guestStatusMode === 'ADMITTED' && !['ADMITTED', 'CHECKED_IN'].includes(r.status)) return false;
+      return [r.displayName, r.ticketLabel, r.status].join(' ').toLowerCase().includes(needle);
+    });
+  const totalPages = Math.max(1, Math.ceil(matched.length / GUEST_PAGE_SIZE));
+  if (guestPage > totalPages) guestPage = totalPages;
+  const start = (guestPage - 1) * GUEST_PAGE_SIZE;
+  const slice = matched.slice(start, start + GUEST_PAGE_SIZE);
+
+  const pager =
+    matched.length > GUEST_PAGE_SIZE
+      ? `<div class="ev-pager ev-pager-inline" aria-label="Attendees pagination">
+          <span class="ev-pager-info">Showing <strong>${start + 1}–${Math.min(start + GUEST_PAGE_SIZE, matched.length)}</strong> of <strong>${matched.length}</strong> guests</span>
+          <div class="ev-pager-nav">
+            <button type="button" class="ev-pg-btn" data-do="guestPage" data-id="${guestPage - 1}" ${guestPage <= 1 ? 'disabled' : ''}>Prev</button>
+            <div class="ev-pg-nums">${evPageSlots(guestPage, totalPages)
+              .map((slot) =>
+                slot === '…'
+                  ? '<span class="ev-pg-gap" aria-hidden="true">…</span>'
+                  : `<button type="button" class="ev-pg-num" data-do="guestPage" data-id="${slot}" aria-current="${slot === guestPage ? 'page' : 'false'}">${slot}</button>`,
+              )
+              .join('')}</div>
+            <button type="button" class="ev-pg-btn" data-do="guestPage" data-id="${guestPage + 1}" ${guestPage >= totalPages ? 'disabled' : ''}>Next</button>
+          </div>
+        </div>`
+      : '';
+
+  return (
+    table(
+      ['Guest', 'Ticket', 'Status', ''],
+      slice.map(({ r, origIdx }) => [
+        `<div class="guest-name-cell"><span class="guest-avatar">${esc((r.displayName || '?').slice(0, 1).toUpperCase())}</span><strong>${esc(r.displayName)}</strong></div>`,
+        `<code class="voucher-code">#${esc(r.ticketLabel)}</code>`,
+        `<span class="status-badge" data-tone="${guestTone(r.status)}">${esc(guestStatusLabel(r.status))}</span>`,
+        !isHelper && r.status === 'PENDING_APPROVAL' && r.id && r.version != null
+          ? btn('Review', 'guestDecision', origIdx, 'ev-btn-az')
+          : '',
+      ]),
+      needle || guestStatusMode !== 'ALL'
+        ? `<div class="ev-empty-v6 ev-empty-compact"><h3>No matching guests</h3><p>Try another search or filter.</p></div>`
+        : `<div class="ev-empty-v6 ev-empty-compact"><h3>No guests registered yet</h3><p>Registered guests will appear here.</p></div>`,
+    ) + pager
   );
 }
+actions.guestPage = (p) => {
+  guestPage = Math.max(1, Number(p) || 1);
+  const listEl = $('#guest-list');
+  if (listEl) put(listEl, guestList($('[name=guestQuery]')?.value || ''));
+};
 actions.guestStatusFilter = (mode, b) => {
   guestStatusMode = mode || 'ALL';
+  guestPage = 1;
   for (const el of b?.closest('.guest-status-pills')?.querySelectorAll('button') || []) {
     el.setAttribute('aria-selected', String(el.dataset.id === guestStatusMode));
   }
@@ -674,27 +817,41 @@ actions.guestStatusFilter = (mode, b) => {
   if (listEl) put(listEl, guestList($('[name=guestQuery]')?.value || ''));
 };
 actions.hostStatusFilter = (mode, b) => {
-  const wrap = b?.closest('#hosted-list');
-  if (!wrap) return;
-  for (const el of b.closest('.host-status-pills')?.querySelectorAll('button') || []) {
-    el.setAttribute('aria-selected', String(el.dataset.id === mode));
+  hostStatusMode = mode || 'ALL';
+  hostPage = 1;
+  for (const el of b?.closest('.host-status-pills')?.querySelectorAll('button') || []) {
+    el.setAttribute('aria-selected', String(el.dataset.id === hostStatusMode));
   }
-  let shown = 0;
-  for (const tr of wrap.querySelectorAll('tbody tr')) {
-    const st = tr.querySelector('[data-host-status]')?.dataset.hostStatus || '';
-    const match =
-      mode === 'ALL' ||
-      (mode === 'APPROVED' && ['APPROVED', 'PUBLISHED'].includes(st)) ||
-      (mode === 'PENDING_REVIEW' && ['PENDING_REVIEW', 'CHANGES_REQUESTED'].includes(st)) ||
-      (mode === 'CANCELLED' && ['CANCELLED', 'REJECTED', 'REMOVED', 'POSTPONED'].includes(st));
-    tr.hidden = !match;
-    if (match) shown++;
+  const root = $('#hosted-cards-root');
+  if (root) put(root, renderHostedCardsHtml(events));
+};
+actions.hostPage = (p) => {
+  hostPage = Math.max(1, Number(p) || 1);
+  const root = $('#hosted-cards-root');
+  if (root) put(root, renderHostedCardsHtml(events));
+};
+actions.resetHostFilters = () => {
+  hostStatusMode = 'ALL';
+  hostSearchQuery = '';
+  hostPage = 1;
+  const input = $('[name=hostSearch]');
+  if (input) input.value = '';
+  for (const el of document.querySelectorAll('.host-status-pills button')) {
+    el.setAttribute('aria-selected', String(el.dataset.id === 'ALL'));
   }
-  const meta = wrap.querySelector('[data-row-count]');
-  if (meta) meta.textContent = `${shown} ${shown === 1 ? 'event' : 'events'}`;
+  const root = $('#hosted-cards-root');
+  if (root) put(root, renderHostedCardsHtml(events));
 };
 document.addEventListener('input', (e) => {
-  if (e.target.name === 'guestQuery') put($('#guest-list'), guestList(e.target.value));
+  if (e.target.name === 'guestQuery') {
+    guestPage = 1;
+    put($('#guest-list'), guestList(e.target.value));
+  } else if (e.target.name === 'hostSearch') {
+    hostSearchQuery = e.target.value;
+    hostPage = 1;
+    const root = $('#hosted-cards-root');
+    if (root) put(root, renderHostedCardsHtml(events));
+  }
 });
 actions.guestDecision = (i) => {
   if (!ownerEvent()) return;
@@ -702,8 +859,16 @@ actions.guestDecision = (i) => {
     eventId = selectedId;
   const d = modal(
     'Review request',
-    `<strong>${esc(row.displayName)}</strong><p>${esc(row.ticketLabel)}</p>
- <div class="modal-actions">${btn('Approve', 'approveGuest', '', 'primary')}${btn('Decline', 'declineGuest')}</div><p class="feedback" role="status"></p>`,
+    `<div class="v6-form-banner">
+      <strong>${esc(row.displayName)}</strong>
+      <p>Ticket reference: <code class="voucher-code">#${esc(row.ticketLabel)}</code></p>
+    </div>
+    <div class="v6-modal-actions">
+      ${btn('Decline', 'declineGuest', '', 'v6-btn-danger-out')}
+      ${btn('Approve', 'approveGuest', '', 'v6-btn-az')}
+    </div>
+    <p class="feedback" role="status"></p>`,
+    'v6-form-dialog',
   );
   for (const decision of ['APPROVE', 'DECLINE']) {
     const button = $(decision === 'APPROVE' ? '[data-do=approveGuest]' : '[data-do=declineGuest]', d);
@@ -728,6 +893,7 @@ actions.guestDecision = (i) => {
         if ($('#guest-tools') && selectedId === eventId) changes.hostedEvent($('[name=hostedEvent]'));
       } catch {
         $('.feedback', d).textContent = 'Decision not confirmed. Refresh the guest list before retrying.';
+        d.querySelectorAll('.body button').forEach((el) => (el.disabled = false));
       } finally {
         delete button.dataset.busy;
       }
@@ -775,19 +941,29 @@ for (const [key, name, fields] of [
   [
     'helperAccess',
     'Manage helpers',
-    field('Member email', 'email', '', 'email') +
+    field('Member email', 'email', '', 'email', 'required placeholder="helper@example.com" autocomplete="email"') +
       '<label>Access<select name="permission"><option>Grant</option><option>Revoke</option></select></label>',
   ],
-  ['closeAttendance', 'Close attendance', '<p>Confirm the attendance record for this event.</p>'],
-  ['undoEntry', 'Undo admission', field('Ticket reference', 'ticketId') + area('Audit reason', 'reason')],
+  [
+    'closeAttendance',
+    'Close attendance',
+    '<div class="v6-form-banner"><strong>Finalize attendance</strong><p>Confirm the attendance record for this event. Once closed, further check-ins and undo actions are locked.</p></div>',
+  ],
+  [
+    'undoEntry',
+    'Undo admission',
+    field('Ticket reference', 'ticketId', '', 'text', 'required placeholder="e.g. VK7bCiRQTivmzudl" autocomplete="off"') +
+      area('Audit reason', 'reason', '', 'required maxlength="500" placeholder="Explain why this admission is being undone…"'),
+  ],
 ])
   actions[key] = () => {
     const event = ownerEvent();
     if (!event) return;
     if (key === 'undoEntry' && (event.attendanceClosed || event.status === 'COMPLETED'))
       return toast('Attendance is final.');
-    const d = modal(name, form('hostOperation', fields, 'Confirm'));
+    const d = modal(name, form('hostOperation', fields, 'Confirm'), 'v6-form-dialog');
     $('form', d).context = { event, key };
+    $('input,textarea', d)?.focus();
   };
 forms.hostOperation = async (f) => {
   const { event, key } = f.context,
@@ -808,6 +984,7 @@ forms.hostOperation = async (f) => {
     mountOperations();
   } catch {
     $('.feedback', f).textContent = 'Update not confirmed. Refresh to check access and attendance.';
+    b.disabled = false;
   } finally {
     delete b.dataset.busy;
   }
@@ -830,17 +1007,34 @@ actions.cancelHosted = (id) => {
     'Cancel event?',
     form(
       'cancelHosted',
-      `<strong>${esc(e.title)}</strong><p>Cancellation stops admission and starts the buyer refund process. It cannot be undone.</p>` +
-        area('Reason', 'reason'),
+      `<div class="v6-form-banner is-warn"><strong>${esc(e.title)}</strong><p>Cancellation stops admission and starts the buyer refund process. This action cannot be undone.</p></div>` +
+        area('Reason for cancellation', 'reason', '', 'required maxlength="500" placeholder="Briefly explain why this event is being cancelled…"') +
+        `<div class="v6-char-row"><small class="v6-char-count" data-v6-count>0 / 500</small></div>`,
       'Confirm cancellation',
     ),
+    'v6-form-dialog is-danger',
   );
-  $('form', dialog).eventRecord = e;
+  const f = $('form', dialog);
+  f.eventRecord = e;
+  const ta = f.elements.reason;
+  const cnt = $('[data-v6-count]', f);
+  if (ta && cnt) {
+    ta.addEventListener('input', () => {
+      cnt.textContent = `${ta.value.length} / 500`;
+    });
+    ta.focus();
+  }
 };
 forms.cancelHosted = async (f) => {
   const e = f.eventRecord,
     b = $('[type=submit]', f);
   if (b.disabled) return;
+  const reason = f.elements.reason.value.trim();
+  if (!reason) {
+    $('.feedback', f).textContent = 'Please enter a brief reason before cancelling.';
+    f.elements.reason.focus();
+    return;
+  }
   b.disabled = true;
   b.dataset.busy = 'true';
   try {
@@ -848,7 +1042,7 @@ forms.cancelHosted = async (f) => {
     const r = await request('hosting.cancel', {
       eventId: e.id,
       version: e.version,
-      reason: f.elements.reason.value.trim(),
+      reason,
     });
     if (r.id !== e.id || !['CANCELLED', 'CANCELED'].includes(r.status)) throw Error();
     f.closest('dialog').close();
@@ -857,6 +1051,7 @@ forms.cancelHosted = async (f) => {
     toast('Event cancellation confirmed.');
   } catch {
     $('.feedback', f).textContent = 'Cancellation not confirmed. Refresh the event status before retrying.';
+    b.disabled = false;
   } finally {
     delete b.dataset.busy;
   }
@@ -866,6 +1061,7 @@ actions.viewRequests = async (eventId) => {
   const d = modal(
     'Registration requests',
     '<section class="stack" aria-live="polite"><span class="cc-loading-inline">Loading requests…</span></section>',
+    'v6-form-dialog',
   );
   const list = $('section', d);
   try {

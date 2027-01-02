@@ -169,6 +169,8 @@ async function refresh(root) {
           };
         }
       }
+    } else if (key === 'coins') {
+      mountCoinHistory(root, headers, rows, cells);
     } else {
       root.innerHTML = table(headers, cells);
       if (batch) mountSettlement(root, rows);
@@ -212,6 +214,145 @@ async function refresh(root) {
     $('button', root).onclick = () => refresh(root);
   }
 }
+const COIN_FILTER_RULES = [
+  null,
+  /check[\s_-]?in|daily/i,
+  /game|wheel|quiz|crossword|play/i,
+  /achieve|milestone|bonus/i,
+  /redeem|voucher|spend/i,
+];
+
+function rwPageSlots(page, totalPages) {
+  if (totalPages <= 7) return Array.from({ length: totalPages }, (_, i) => i + 1);
+  const s = new Set([1, totalPages, page, page - 1, page + 1].filter((n) => n >= 1 && n <= totalPages));
+  const sorted = [...s].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < sorted.length; i++) {
+    if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push('…');
+    out.push(sorted[i]);
+  }
+  return out;
+}
+
+function mountCoinHistory(root, headers, rows, cells) {
+  const panelEl = root.closest('.panel');
+  const bar = panelEl?.querySelector('.table-toolbar');
+  const searchEl = bar?.querySelector('[data-coin-search]');
+  const typeEl = bar?.querySelector('[data-coin-type]');
+  const counterEl = bar?.querySelector('[data-row-count]');
+  const plainRows = rows.map((r, i) => ({
+    cells: cells[i],
+    raw: r.cells.map((v) => String(v ?? '')),
+    haystack: r.cells.map((v) => String(v ?? '').replaceAll('_', ' ')).join(' ').toLowerCase(),
+  }));
+
+  let page = 1;
+  let pageSize = Number(root.dataset.pageSize || 10);
+  if (![10, 25, 50].includes(pageSize)) pageSize = 10;
+
+  const getFiltered = () => {
+    const q = (searchEl?.value || '').trim().toLowerCase();
+    const selIdx = typeEl ? typeEl.selectedIndex : 0;
+    const rule = COIN_FILTER_RULES[selIdx] || null;
+    return plainRows.filter((item) => (!q || item.haystack.includes(q)) && (!rule || rule.test(item.haystack)));
+  };
+
+  root._coinExport = () => ({
+    headers: headers.map((h) => h.replace(/<[^>]+>/g, '')),
+    rows: getFiltered().map((item) => item.raw),
+  });
+
+  const renderPage = () => {
+    const filtered = getFiltered();
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (page > totalPages) page = totalPages;
+    const start = (page - 1) * pageSize;
+    const slice = filtered.slice(start, start + pageSize);
+
+    if (counterEl) {
+      const q = (searchEl?.value || '').trim();
+      const selIdx = typeEl ? typeEl.selectedIndex : 0;
+      counterEl.textContent = plainRows.length
+        ? q || selIdx > 0
+          ? `${total.toLocaleString('en-US')} of ${plainRows.length.toLocaleString('en-US')} shown`
+          : `${plainRows.length.toLocaleString('en-US')} ${plainRows.length === 1 ? 'record' : 'records'}`
+        : '';
+    }
+
+    const emptyHtml = plainRows.length
+      ? `<div class="rw-empty-inline">No matching coin transactions.</div>`
+      : empty('No coin history yet', 'Check in daily or play mini-games to earn your first coins.', 'coins');
+
+    const pagerHtml =
+      total > 10
+        ? `<div class="rw-pager" aria-label="Coin history pagination">
+            <div class="rw-pager-info">
+              <span>Showing <strong>${(start + 1).toLocaleString('en-US')}–${Math.min(start + pageSize, total).toLocaleString('en-US')}</strong> of <strong>${total.toLocaleString('en-US')}</strong></span>
+              <div class="rw-size-group" role="group" aria-label="Rows per page">${[10, 25, 50]
+                .map(
+                  (sz) =>
+                    `<button type="button" data-coin-size="${sz}" aria-pressed="${pageSize === sz}">${sz}</button>`,
+                )
+                .join('')}</div>
+            </div>
+            ${
+              totalPages > 1
+                ? `<div class="rw-pager-nav">
+                    <button type="button" class="rw-pg-btn" data-coin-page="${page - 1}" ${page <= 1 ? 'disabled' : ''}>${icon('chevron-left', 14)}<span>Prev</span></button>
+                    <div class="rw-pg-nums">${rwPageSlots(page, totalPages)
+                      .map((slot) =>
+                        slot === '…'
+                          ? '<span class="rw-pg-gap" aria-hidden="true">…</span>'
+                          : `<button type="button" class="rw-pg-num" data-coin-page="${slot}" aria-current="${slot === page ? 'page' : 'false'}">${slot}</button>`,
+                      )
+                      .join('')}</div>
+                    <button type="button" class="rw-pg-btn" data-coin-page="${page + 1}" ${page >= totalPages ? 'disabled' : ''}><span>Next</span>${icon('chevron-right', 14)}</button>
+                  </div>`
+                : ''
+            }
+          </div>`
+        : '';
+
+    root.innerHTML = table(headers, slice.map((item) => item.cells), emptyHtml) + pagerHtml;
+    paint();
+    $$('[data-coin-page]', root).forEach((b) => {
+      b.onclick = () => {
+        const next = Number(b.dataset.coinPage);
+        if (next >= 1 && next <= totalPages && next !== page) {
+          page = next;
+          renderPage();
+        }
+      };
+    });
+    $$('[data-coin-size]', root).forEach((b) => {
+      b.onclick = () => {
+        const sz = Number(b.dataset.coinSize);
+        if (sz !== pageSize) {
+          pageSize = sz;
+          root.dataset.pageSize = String(sz);
+          page = 1;
+          renderPage();
+        }
+      };
+    });
+  };
+
+  if (searchEl) {
+    searchEl.oninput = () => {
+      page = 1;
+      renderPage();
+    };
+  }
+  if (typeEl) {
+    typeEl.onchange = () => {
+      page = 1;
+      renderPage();
+    };
+  }
+  renderPage();
+}
+
 function gameDetailsHtml(row) {
   try {
     const data = JSON.parse(row.details || '{}');
@@ -533,6 +674,18 @@ function formatTableCell(colName, formatted, ci, viewKey = '') {
   }
   if (/^[A-Z][A-Z0-9_]{2,}$/.test(trimmed)) {
     if (/activity|source|bucket|case|type|track|branch|game/i.test(col)) {
+      if (viewKey === 'coins') {
+        const act = /check[\s_-]?in|daily/i.test(trimmed)
+          ? 'checkin'
+          : /game|wheel|quiz|crossword|play/i.test(trimmed)
+            ? 'game'
+            : /achieve|milestone|bonus/i.test(trimmed)
+              ? 'achievement'
+              : /redeem|voucher|spend/i.test(trimmed)
+                ? 'redeem'
+                : 'other';
+        return `<span class="status-badge coin-act-badge" data-tone="neutral" data-coin-act="${act}">${esc(prettyLabel(raw))}</span>`;
+      }
       return `<span class="status-badge" data-tone="neutral">${esc(prettyLabel(raw))}</span>`;
     }
     return esc(prettyLabel(raw));
@@ -554,7 +707,7 @@ function formatTableCell(colName, formatted, ci, viewKey = '') {
       display = `${n.toLocaleString('en-US')} coins`;
     } else if (viewKey === 'coins' && Number.isFinite(n)) {
       const absInt = Math.abs(n).toLocaleString('en-US');
-      display = isDelta ? `${n > 0 ? '+' : n < 0 ? '-' : ''}${absInt}` : absInt;
+      display = isDelta ? `${n > 0 ? '+' : n < 0 ? '-' : ''}${absInt}` : `${absInt} coins`;
     }
     return `<span class="${cls}">${esc(display)}</span>`;
   }

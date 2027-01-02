@@ -605,16 +605,25 @@ async function loadHostStatus(force = false) {
   }
 }
 actions.hostStatus = () => loadHostStatus(true);
-actions.hostProof = () =>
-  modal(
+actions.hostProof = () => {
+  const d = modal(
     'Paid Host verification',
     form(
       'hostProof',
-      area('Verification reference (no payment details)', 'evidence') +
-        '<p>Use a simulated reference only. Do not submit real identity or banking documents.</p>',
+      area(
+        'Verification reference (no payment details)',
+        'evidence',
+        '',
+        'required maxlength="500" placeholder="e.g. HOST-PROOF-2027-001"',
+      ) +
+        '<p class="v6-form-hint">Use a simulated reference only. Do not submit real identity or banking documents.</p>',
       'Send for review',
     ),
+    'v6-form-dialog',
   );
+  $('textarea', d)?.focus();
+  return d;
+};
 bind('hostProof', async (f, data) => {
   const r = await request('hosting.verifyPaid', data);
   if (r.status !== 'PENDING') throw Error();

@@ -1,6 +1,6 @@
 import { records, mountRecords } from './records.js';
 import { request } from './gateway.js';
-import { getCachedRewards, peekRewards } from './home-sections.js';
+import { peekRewards } from './home-sections.js';
 
 import { signedIn } from './auth.js';
 import {
@@ -21,151 +21,408 @@ import {
   assignIds,
   segTabs,
 } from './ui.js';
-const modes = ['Lucky Wheel', 'Millionaire', 'Crossword'];
-function illustration(i) {
-  const faces = [
-    `<div class="arc-stage-wheel">
-      <span class="wheel-needle"></span>
-      <span class="wheel-rotor">
-        <span class="wheel-hub"></span>
-      </span>
-    </div>`,
-    `<div class="arc-stage-cards">
-      <span class="trivia-card t-back"></span>
-      <span class="trivia-card t-mid"></span>
-      <span class="trivia-card t-front"><b>?</b></span>
-    </div>`,
-    `<div class="arc-stage-grid">
-      <span class="tile-cell lit" style="--d:0">P</span>
-      <span class="tile-cell" style="--d:1">L</span>
-      <span class="tile-cell lit" style="--d:2">A</span>
-      <span class="tile-cell" style="--d:3">Y</span>
-      <span class="tile-cell" style="--d:1">C</span>
-      <span class="tile-cell lit" style="--d:2">O</span>
-      <span class="tile-cell" style="--d:3">I</span>
-      <span class="tile-cell lit" style="--d:4">N</span>
-    </div>`,
-  ];
-  return `<span class="arc-poster arc-obsidian arc-${i}" aria-hidden="true">${faces[i]}</span>`;
+
+import { angle, sectors, wheelPrizes, wheelArt, gameModes, gamesHub, lights, choiceLabel, clockFace } from './game-art.js';
+import { coin, sound, enableAudio, soundSwitch, reducedMotion, collectCoins } from './game-effects.js';
+import { mountCrossword } from './crossword.js';
+
+export function games() {
+  if (!signedIn()) return `<div class="join-rewards">${btn('Sign in', 'auth', 'login', 'primary')}</div>`;
+  return gamesHub(peekRewards());
 }
 
-const rules = [
-  'Draw a prize from the wheel. Each segment has its own odds.',
-  'Choose one answer for each question.',
-  'Use the clues to fill in the grid. Letters are shared where words cross.',
-];
-export function games() {
-  if (!signedIn())
-    return `<div class="join-rewards"><h3>Play, earn and redeem</h3><p>Sign in to check in daily, play games and exchange coins for vouchers.</p>${btn('Sign in', 'auth', 'login', 'primary')}</div>`;
-  const r = peekRewards();
-  const bal = r && Number.isSafeInteger(r.balance) ? r.balance.toLocaleString('en-US') : '—';
-  const streakNum = r && Number.isSafeInteger(r.streak) ? r.streak : 0;
-  const streak = r && Number.isSafeInteger(r.streak) ? `${r.streak}-day streak` : 'Daily streak';
-  const dailyCoins =
-    r && Number.isSafeInteger(r.dailyCheckinCoins) ? `${r.dailyCheckinCoins} coins` : 'coins';
-  const baseCoins =
-    r && Number.isSafeInteger(r.maxMiniGameRewardPerPlay)
-      ? `up to ${r.maxMiniGameRewardPerPlay} base coins`
-      : 'base coins';
-  const bonus = r && Number.isSafeInteger(r.dailyBonus) && r.dailyBonus > 0 ? r.dailyBonus : 0;
-  const claimed = r?.dailyClaimed === true;
-  const dots = Array.from({ length: 7 }, (_, i) => `<i class="${i < Math.min(7, streakNum) ? 'lit' : ''}" title="Day ${i + 1}"></i>`).join('');
-  return `<div class="panel rewards-unavailable" role="alert" hidden>Unable to load your rewards. ${btn('Retry', 'retryBalance', '', 'outline')}</div>
-  <div class="rewards-bento" aria-busy="true">
-    <section class="panel rewards-balance-card">
-      <div class="rewards-card-head">
-        <span class="coin-moment-badge" aria-hidden="true">${icon('coins', 17)}</span>
-        <h2>Coin balance</h2>
-        <span class="status-badge rewards-bonus-chip" data-tone="ok" data-tier-bonus-pill ${bonus ? '' : 'hidden'}>+${bonus}/day</span>
-      </div>
-      <div class="rewards-coin-row"><strong data-game-balance aria-live="polite">${bal}</strong><span>coins</span></div>
-      <div class="rewards-goal-box" data-next-goal>
-        <span class="rewards-goal-text">Earn coins daily and exchange them for vouchers.</span>
-      </div>
-      <div class="rewards-card-foot">
-        <a class="btn-outline-link" href="#/member/store">Redeem vouchers</a>
-      </div>
-    </section>
-    <section class="panel arc-check rewards-streak-card">
-      <div class="streak-head">
-        <h2>Daily check-in</h2>
-        <span class="streak-pill" data-streak>${streak}</span>
-      </div>
-      <div class="streak-dots" data-streak-dots aria-hidden="true">${dots}</div>
-      <p>Collect <span data-checkin-coins>${dailyCoins}</span> daily · resets at midnight (GMT+7).</p>
-      ${btn(claimed ? 'Checked in today' : 'Check in today', 'attendance', '', 'primary', 'disabled')}
-    </section>
-  </div>
-  <section class="arc-library">
-    <div class="arc-section-head">
-      <div>
-        <div class="arc-head-line"><h2>Daily mini-games</h2><span class="micro-pill" data-played-summary>Loading…</span></div>
-        <p>Earn <span data-base-coins>${baseCoins}</span> per game each day.</p>
-      </div>
-      <a class="btn-outline-link" href="#/member/achievements">Milestones</a>
-    </div>
-    <div class="arc-shelf">${modes
-      .map(
-        (mode, i) =>
-          btn(
-            illustration(i) +
-              `<span class="arc-status-chip" data-game-badge>Loading…</span>` +
-              `<span class="arc-caption"><span class="arc-meta"><strong>${mode}</strong><small>${['Spin the precision wheel', 'Answer timed trivia rounds', 'Solve intersecting word clues'][i]}</small></span><span class="arc-play-pill">Play</span></span>`,
-            'showGame',
-            i,
-            '',
-            'disabled',
-          ),
-      )
-      .join('')}</div>
-    <details class="rewards-rules-box"><summary>How rewards work</summary><p>Each game counts once on the day you finish. Your highest attendance tier adds a permanent daily bonus to your first qualifying game each day. Coins redeem for vouchers only.</p></details>
-  </section>`;
+const units = (v) => Number.isSafeInteger(v) && v >= 0;
+const refreshRewards = () => document.dispatchEvent(new Event('rewardschange'));
+let activeStage;
+function teardownStage() {
+  activeStage?.abort();
+  activeStage = null;
 }
-function topicPickerHtml(i, inv) {
-  if (i === 0) return '';
-  const kind = ['LUCKY_WHEEL', 'MILLIONAIRE', 'CROSSWORD'][i];
-  const list = Array.isArray(inv?.activeGames)
-    ? inv.activeGames.filter((g) => g.kind === kind)
-    : null;
-  if (list === null) return '<div data-topic-picker><small>Loading topics…</small></div>';
-  if (!list.length)
-    return '<div data-topic-picker><p class="feedback">No published topic is available yet.</p></div>';
-  if (list.length === 1)
-    return `<div data-topic-picker><p><strong>Topic:</strong> ${esc(list[0].topic)}</p><input type="hidden" name="gameId" value="${esc(list[0].id)}"></div>`;
-  return `<div data-topic-picker><label>Choose a topic<select name="gameId">${list
-    .map(
-      (g) =>
-        `<option value="${esc(g.id)}">${esc(g.topic)} (up to ${esc(g.cap)} coins)</option>`,
-    )
-    .join('')}</select></label></div>`;
-}
-actions.showGame = async (i, button) => {
-  const index = Number(i);
-  const practice = button.dataset.practice === 'true';
-  const cached = peekRewards();
-  const d = modal(
-    modes[index],
-    illustration(index) +
-      `<div class="game-intro-copy"><p>${rules[index]}</p>${topicPickerHtml(index, cached)}<small>${practice ? 'Practice round only. Come back tomorrow to earn coins.' : 'First completed round of this game type today earns coins.'}</small></div>` +
-      btn(practice ? 'Start practice' : 'Start game', 'startGame', index, 'primary'),
-    'game-dialog',
-  );
-  const syncTopics = (inv) => {
-    if (!d.open || index === 0) return;
-    const slot = $('[data-topic-picker]', d);
-    if (!slot) return;
-    slot.outerHTML = topicPickerHtml(index, inv);
-    const kind = ['LUCKY_WHEEL', 'MILLIONAIRE', 'CROSSWORD'][index];
-    const hasAny = Array.isArray(inv?.activeGames) && inv.activeGames.some((g) => g.kind === kind);
-    const startBtn = $('[data-do=startGame]', d);
-    if (startBtn && Array.isArray(inv?.activeGames)) startBtn.disabled = !hasAny;
-    assignIds(d);
+window.addEventListener('hashchange', teardownStage);
+document.addEventListener('sessionchange', teardownStage);
+
+actions.showGame = (index, button) => {
+  const page = button.closest('.page-games');
+  const mode = gameModes[Number(index)];
+  if (!page || !mode || button.disabled || activeStage) return;
+  const stage = $('[data-mg-stage]', page);
+  const library = $('.arc-library', page);
+  const bento = $('.rewards-bento', page);
+  const inventory = peekRewards();
+  if (!inventory || inventory.playedToday?.includes(mode.kind)) {
+    refreshRewards();
+    return;
+  }
+  activeStage = new AbortController();
+  const { signal } = activeStage;
+  const active = () => !signal.aborted && stage.isConnected;
+  const lastScroll = window.scrollY;
+  function close() {
+    teardownStage();
+    stage.hidden = true;
+    stage.replaceChildren();
+    page.classList.remove('mg-open');
+    bento.hidden = library.hidden = false;
+    const focus = button.disabled ? $('.mg-game:not(:disabled)', library) || $('a', bento) : button;
+    focus.focus({ preventScroll: true });
+    window.scrollTo({ top: lastScroll, behavior: 'instant' });
+  }
+  bento.hidden = library.hidden = true;
+  page.classList.add('mg-open');
+  stage.hidden = false;
+  stage.innerHTML = `<div class="mg-bar">
+    <button type="button" data-mg-exit aria-label="Back to mini-games">${icon('chevron-left', 20)}<span>Mini-games</span></button>
+    <h1>${mode.title}</h1>
+    <div class="mg-tools">
+      <button type="button" data-sound aria-label="Game sound"></button>
+      <div class="mg-wallet">${coin}<strong data-mg-total aria-live="polite">${inventory.balance.toLocaleString('en-US')}</strong></div>
+    </div></div>
+    <div class="mg-arena"></div>`;
+  const arena = $('.mg-arena', stage);
+  const wallet = $('.mg-wallet', stage);
+  const exit = $('[data-mg-exit]', stage);
+  exit.onclick = close;
+  soundSwitch($('[data-sound]', stage));
+  stage.addEventListener('click', enableAudio, { signal, capture: true });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || $('dialog[open]')) return;
+    const panel = $('details[open]', stage);
+    if (panel) panel.open = false;
+    else close();
+  }, { signal });
+  exit.focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: 'instant' });
+
+  const topics = inventory.activeGames?.filter((g) => g.kind === mode.kind) || [];
+  const quiz = mode.api === 'TRIVIA';
+
+  function show(html, layout = '') {
+    arena.className = `mg-arena ${layout}`;
+    arena.innerHTML = html;
+    paint();
+  }
+
+  function status(title, hint, retry) {
+    if (!active()) return;
+    show(`${lights()}<div class="mg-message" role="status">
+      <h2>${esc(title)}</h2><p>${esc(hint)}</p>
+      <button type="button" class="mg-action">${retry ? 'Try again' : 'Back to mini-games'}</button></div>`);
+    $('.mg-action', arena).onclick = retry || close;
+  }
+
+  function interrupted(response) {
+    if (!active()) return true;
+    const reason = {
+      LIMIT_REACHED: ['Played today', 'Your next round opens at midnight (GMT+7).'],
+      UNPUBLISHED: ['Game unavailable', 'This game is no longer published.'],
+      EXPIRED: ['Round expired', 'Open the game again to start a new round.'],
+      STALE: ['Round updated', 'Reopen the game to resume the current question.'],
+    }[response?.status];
+    if (!reason) return false;
+    status(...reason);
+    refreshRewards();
+    return true;
+  }
+
+  function complete(result, origin) {
+    if (result?.status !== 'FINISHED' || !units(result.coins) || !units(result.balance)) {
+      throw new Error('Result unavailable');
+    }
+    if (!active()) return;
+    if (origin) {
+      collectCoins(origin, wallet, result);
+      return;
+    }
+    const score = result.correctCount;
+    const title = result.outcome === 'TIMEOUT' ? 'Time’s up' : result.outcome === 'INCORRECT'
+      ? 'Incorrect answer' : score === result.total ? 'Perfect round!' : 'Puzzle complete';
+    const ticks = Array.from({ length: result.total }, (_, i) => {
+      const state = i < score ? 'is-right' : i === score && quiz ? 'is-wrong' : '';
+      return `<i class="${state}"></i>`;
+    }).join('');
+    show(`<div class="mg-message mg-result" role="status">${lights()}
+      <h2>${icon(result.outcome === 'TIMEOUT' ? 'timer' : 'flag', 32)}${title}</h2>
+      <strong>${coin}+${result.coins} ${result.coins === 1 ? 'coin' : 'coins'}</strong>
+      <p>${score} of ${result.total} correct</p>
+      <div class="mg-progress">${ticks}</div>
+      <button type="button" class="mg-action">Done</button></div>
+      ${quiz ? ladder(result, true) : ''}`, quiz ? 'mg-trivia' : '');
+    $('.mg-action', arena).onclick = close;
+    collectCoins($('.mg-result .mg-coin', arena), wallet, result);
+  }
+
+  // Even if a user leaves mid-request, invalidate the balance after a confirmed award.
+  async function send(op, data) {
+    const response = await request(op, data);
+    if (response?.status === 'FINISHED') refreshRewards();
+    return response;
+  }
+
+  const game = { arena, show, signal, active, close, complete, interrupted, send, status };
+
+  async function start(id) {
+    show(`${lights()}<div class="mg-loading" role="status">Loading ${mode.title}…</div>`);
+    try {
+      const round = await send('games.start', { game: mode.api, gameId: id });
+      if (interrupted(round)) return;
+      if (round.status === 'FINISHED') return complete(round);
+      if (!round.roundId) throw new Error();
+      const topic = topics.find((item) => item.id === (round.gameId ?? id))?.topic || mode.title;
+      if (mode.api === 'WHEEL') playWheel(game, round);
+      else if (quiz) playQuiz(game, topic, round);
+      else mountCrossword(game, topic, round);
+    } catch {
+      status('Couldn’t open this round', 'Check your connection or try another topic.', () => start(id));
+    }
+  }
+
+  if (mode.api === 'WHEEL') return start(topics[0]?.id);
+  if (!topics.length) return status('No topics available', 'Please check back later.');
+  show(`${lights()}<section class="mg-topics">
+    <h2>Choose a topic</h2>
+    ${quiz ? '<p>20 seconds per question</p>' : ''}
+    ${topics.length > 5 ? '<input type="search" placeholder="Search topics" aria-label="Search topics">' : ''}
+    <div class="mg-topic-list">${topics.map((g) =>
+      `<button type="button" data-topic-id="${esc(g.id)}" aria-pressed="false">
+        <span>${esc(g.topic || mode.title)}</span>
+        <span>${coin}${Math.min(g.cap, inventory.maxMiniGameRewardPerPlay)}</span>${icon('check', 17)}
+      </button>`).join('')}
+      <p hidden>No matching topics</p>
+    </div><button type="button" class="mg-action">Start game</button></section>`);
+  const rows = $$('[data-topic-id]', arena);
+  const submit = $('.mg-action', arena);
+  let selected;
+  function selectTopic(row) {
+    selected?.setAttribute('aria-pressed', 'false');
+    selected = row;
+    row?.setAttribute('aria-pressed', 'true');
+    submit.disabled = !row;
+    $('.mg-topic-list p', arena).hidden = !!row;
+  }
+  selectTopic(rows[0]);
+  rows.forEach((row) => {
+    row.onclick = () => {
+      selectTopic(row);
+      sound('select');
+    };
+  });
+  const filter = $('input', arena);
+  if (filter) filter.oninput = () => {
+    const text = filter.value.toLowerCase().trim();
+    rows.forEach((row) => { row.hidden = !row.firstElementChild.textContent.toLowerCase().includes(text); });
+    selectTopic(rows.find((row) => !row.hidden));
   };
-  if (cached) syncTopics(cached);
-  try {
-    syncTopics(await getCachedRewards(!cached));
-  } catch {}
+  submit.onclick = () => start(Number(selected.dataset.topicId));
 };
+
+function playWheel(game, round) {
+  const { arena, show, active, close, send, interrupted, complete, status } = game;
+  const { slots, prizes } = wheelPrizes(round.segments, round.cap);
+  if (slots.length !== sectors) throw new Error('No prizes');
+  show(`${lights()}<details class="mg-odds">
+    <summary>Odds</summary>${prizes.map(([v, odds]) =>
+      `<span>${coin}${v}<strong>${odds / 100}%</strong></span>`).join('')}
+    </details>
+    ${wheelArt(slots, true)}
+    <div class="mg-wheel-win" role="status"></div>`, 'mg-spin');
+  const button = $('[data-mg-spin]', arena);
+  const rotor = $('.mg-rotor', arena);
+  const pointer = $('.mg-pointer', arena);
+  const odds = $('.mg-odds', arena);
+  const message = $('.mg-wheel-win', arena);
+  button.onclick = async () => {
+    if (button.disabled) return;
+    button.disabled = true;
+    odds.open = false;
+    sound('spin');
+    arena.classList.add('is-spinning');
+    const reduced = reducedMotion();
+    let target = null;
+    let moving = true;
+    let lastStep = 0;
+    let coastEnd = null;
+    let startAngle;
+    let distance;
+    let duration;
+    const start = performance.now();
+    const speed = 0.68; // degrees per millisecond
+    const ramp = 750;
+
+    function land() {
+      moving = false;
+      rotor.style.setProperty('--turn', `${target.rotation}deg`);
+      arena.classList.remove('is-spinning');
+      arena.classList.add('is-won');
+      const { result } = target;
+      button.textContent = `+${result.coins}`;
+      button.setAttribute('aria-label', `${result.coins} coins credited`);
+      const difference = result.coins - result.baseCoins;
+      const adjustment = difference > 0 ? `+${difference} bonus` :
+        difference < 0 ? `${-difference} applied to coin debt` : '';
+      message.innerHTML = `${adjustment ? `<span>${adjustment}</span>` : ''}
+        <button class="mg-action" type="button">Done</button>`;
+      $('button', message).onclick = close;
+      sound('stop');
+      complete(result, button);
+    }
+
+    function tick(time) {
+      if (!moving || !active()) return;
+      const elapsed = Math.max(0, time - start);
+      if (reduced) {
+        if (target) return land();
+        requestAnimationFrame(tick);
+        return;
+      }
+      let rotation = elapsed < ramp ? speed * elapsed * elapsed / (2 * ramp) : speed * (elapsed - ramp / 2);
+      // Cruise during a slow request. Brake only after the server has committed the winning prize.
+      if (target && elapsed >= 2250 && coastEnd === null) {
+        coastEnd = time;
+        startAngle = rotation;
+        distance = 1080 + (target.rotation - rotation % 360 + 360) % 360;
+        duration = 3 * distance / speed;
+      }
+      if (coastEnd !== null) {
+        const t = Math.min(1, (time - coastEnd) / duration);
+        if (t === 1) return land();
+        rotation = startAngle + distance * (1 - (1 - t) ** 3);
+      }
+      rotor.style.setProperty('--turn', `${rotation}deg`);
+      const step = Math.floor(rotation / angle + 0.5);
+      if (step !== lastStep) {
+        lastStep = step;
+        const fast = coastEnd === null || time - coastEnd < duration * 0.4;
+        sound('tick', fast ? 0.5 : 1);
+        pointer.animate?.([{ rotate: '-13deg' }, { rotate: '0deg' }], { duration: fast ? 34 : 115 });
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+    try {
+      const result = await send('games.finish', { roundId: round.roundId });
+      if (interrupted(result)) {
+        moving = false;
+        return;
+      }
+      const hits = slots.map((v, i) => v === result.baseCoins ? i : -1).filter((i) => i >= 0);
+      if (result?.status !== 'FINISHED' || !hits.length || !units(result.coins)) throw new Error();
+      // Only the landing position among equivalent labels varies on the client.
+      const index = hits[Math.floor(Math.random() * hits.length)];
+      target = { result, rotation: (360 - index * angle) % 360 };
+    } catch {
+      moving = false;
+      status('Result unavailable', 'Check your coin history before trying again.');
+      refreshRewards();
+    }
+  };
+}
+
+function ladder(round, finished = false) {
+  const { correctCount, cap, total } = round;
+  const rows = Array.from({ length: total }, (_, i) => {
+    const n = total - i;
+    const passed = n <= correctCount;
+    const current = n === correctCount + 1;
+    const state = finished && n === correctCount ? 'is-right'
+      : current ? finished ? 'is-wrong' : 'is-current' : '';
+    return `<li class="${state}" ${current && !finished ? 'aria-current="step"' : ''}>
+      <span>${n}${passed ? icon('check', 16) : current && finished ? icon('x', 16) : ''}</span>
+      <span>${coin}${Math.floor(cap * n / total)}</span></li>`;
+  }).join('');
+  return `<aside class="mg-ladder"><h2>Coin ladder</h2><ol reversed>${rows}</ol></aside>`;
+}
+
+function playQuiz(game, topic, round) {
+  const { arena, show, signal, active, send, status, interrupted, complete } = game;
+  const q = round.questions[0];
+  const options = q.choices ?? q.options;
+  const number = round.correctCount + 1;
+  const duration = round.durationMs;
+  const deadline = performance.now() + Math.min(duration, round.remainingMs);
+  show(`<section class="mg-question">${lights()}
+    <div class="mg-question-meta"><span>${esc(topic)}</span><span>Question ${number} of ${round.total}</span>
+      ${clockFace(Math.ceil(duration / 1000))}</div>
+    <h2 aria-live="polite">${esc(q.prompt)}</h2>
+    <div class="mg-options">${options.map((v, i) =>
+      `<button type="button" class="mg-choice" aria-pressed="false">${choiceLabel(i, v)}</button>`).join('')}</div>
+    <button type="button" class="mg-action" disabled>Confirm answer</button>
+    </section>${ladder(round)}`, 'mg-trivia');
+  const choices = $$('.mg-choice', arena);
+  const submit = $('.mg-action', arena);
+  const clock = $('.mg-clock', arena);
+  const countdown = $('strong', clock);
+  const list = $('.mg-ladder ol', arena);
+  const marker = $('.is-current', list);
+  list.scrollTop = marker.offsetTop - list.clientHeight * 0.48;
+  list.scrollLeft = marker.offsetLeft - list.clientWidth * 0.45;
+  let selection = -1;
+  let pending = false;
+  let lastSeconds = null;
+  let timer;
+  const cleanup = () => clearTimeout(timer);
+  signal.addEventListener('abort', cleanup, { once: true });
+  choices.forEach((button, i) => {
+    button.onclick = () => {
+      if (pending || performance.now() >= deadline) return;
+      selection = i;
+      choices.forEach((el, at) => {
+        el.classList.toggle('is-selected', at === i);
+        el.setAttribute('aria-pressed', String(at === i));
+      });
+      submit.disabled = false;
+      sound('select');
+    };
+  });
+
+  async function answer(expired) {
+    if (pending || !active()) return;
+    pending = true;
+    cleanup();
+    signal.removeEventListener('abort', cleanup);
+    choices.forEach((b) => { b.disabled = true; });
+    submit.disabled = true;
+    try {
+      const data = { roundId: round.roundId };
+      if (!expired) data.choice = selection;
+      const next = await send('games.answer', data);
+      if (interrupted(next)) return;
+      if (next.status === 'QUESTION') return playQuiz(game, topic, next);
+      if (!['NEXT', 'FINISHED'].includes(next.status)) throw new Error();
+      const success = next.correctCount > round.correctCount;
+      marker.classList.add(success ? 'is-right' : 'is-wrong');
+      if (!expired) choices[selection]?.classList.add(success ? 'is-right' : 'is-wrong');
+      sound(success ? 'correct' : 'wrong');
+      setTimeout(() => {
+        if (!active()) return;
+        if (next.status === 'NEXT') {
+          next.remainingMs -= next.revealMs;
+          playQuiz(game, topic, next);
+        } else complete(next);
+      }, next.revealMs ?? 550);
+    } catch {
+      status('Answer unconfirmed', 'Reopen the game to resume or check your coin history.');
+      refreshRewards();
+    }
+  }
+
+  function updateClock() {
+    if (!active() || pending) return;
+    const left = Math.max(0, deadline - performance.now());
+    const seconds = Math.ceil(left / 1000);
+    clock.style.setProperty('--elapsed', 100 - 100 * left / duration);
+    if (lastSeconds !== seconds) {
+      lastSeconds = seconds;
+      countdown.textContent = `${seconds}s`;
+      clock.classList.toggle('is-low', seconds <= 5);
+      if (seconds > 0 && seconds <= 5) sound('countdown');
+    }
+    if (!left) return answer(true);
+    timer = setTimeout(updateClock, Math.min(left, 100));
+  }
+  submit.onclick = () => answer(performance.now() >= deadline);
+  updateClock();
+}
+
 const palette = ['#4e46ca', '#24a79a', '#ae4293', '#eb864b'];
 function slice(index) {
   return `<fieldset class="wheel-slice-row">${field('Segment name', 'label', '', 'text', 'required placeholder="e.g. 5 coins"')}${field('Color', 'colorHex', palette[index % palette.length], 'color')}${field('Coins', 'coinReward', '', 'number', 'min="0" max="10" required placeholder="0–10"')}${field('Odds (%)', 'probability', '', 'number', 'required step="0.01" min="0.01" max="100" placeholder="50"')}${btn(icon('trash-2', 15), 'removeSlice', '', 'plain danger-icon', 'aria-label="Remove segment" title="Remove segment"')}</fieldset>`;

@@ -1,4 +1,4 @@
-import { esc, assignIds, icon, actions, modal, $, field, btn, form, forms, toast } from './ui.js';
+import { esc, assignIds, icon, actions, modal, $, field, btn, form, forms, toast, paint } from './ui.js';
 import { request } from './gateway.js';
 
 export const identity = () =>
@@ -21,18 +21,46 @@ export const password = (title, name) =>
     'password',
     'required autocomplete="' + (name === 'currentPassword' ? 'current-password' : 'new-password') + '"',
   );
-export const verify = () =>
-  form(
-    'verifyOtp',
-    field(
-      '6-digit verification code',
-      'otp',
-      '',
-      'text',
-      'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"',
-    ),
-    'Confirm',
-  );
+
+const passwordRules = [
+  ['8+ characters', (value) => value.length >= 8],
+  ['Uppercase', (value) => /[A-Z]/.test(value)],
+  ['Lowercase', (value) => /[a-z]/.test(value)],
+  ['Number', (value) => /[0-9]/.test(value)],
+];
+const meetsPasswordRules = (value) => passwordRules.every(([, test]) => test(value));
+
+function accountField(label, name, type, autocomplete, value = '', attrs = '') {
+  const secret = type === 'password';
+  const toggle = secret
+    ? btn(icon('eye', 20) + icon('eye-off', 20), 'reveal', '', 'account-reveal',
+        `aria-label="Show password" aria-controls="cc-${name}"`)
+    : '';
+  return `<div class="account-input">
+    <input id="cc-${name}" name="${name}" type="${type}" autocomplete="${autocomplete}"
+      value="${esc(value)}" placeholder=" " autocapitalize="none" spellcheck="false" required ${attrs}>
+    <label for="cc-${name}">${label}</label>${toggle}
+  </div>`;
+}
+const newSecret = (name, label) =>
+  accountField(label, name, 'password', 'new-password', '',
+    'minlength="8" maxlength="128" aria-describedby="account-rules"') +
+  `<ul id="account-rules" aria-label="Password requirements">${passwordRules.map(([text]) =>
+    `<li>${text}<span class="sr-only"></span></li>`).join('')}</ul>`;
+const codeField = (label) => accountField(label, 'otp', 'text', 'one-time-code', '',
+  'inputmode="numeric" pattern="[0-9]{6}" maxlength="6"');
+export const verify = () => form('verifyOtp', codeField('6-digit verification code'), 'Confirm');
+
+function showPasswordProgress(input) {
+  const items = input.form.querySelectorAll('#account-rules li');
+  passwordRules.forEach(([, test], i) => {
+    const met = test(input.value);
+    if (items[i].hasAttribute('data-met') === met) return;
+    items[i].toggleAttribute('data-met', met);
+    items[i].querySelector('span').textContent = met ? ' met' : '';
+  });
+}
+
 const destinations = {
   MEMBER: 'member/discover',
   MODERATOR: 'moderator/stats',
@@ -109,106 +137,95 @@ function portal(mode, challengeId, returnEvent) {
     resetRequest: 'Reset password',
     resetConfirm: 'Set a new password',
     verifyOtp: 'Check your email',
-    register: 'Create account',
+    register: 'Create your account',
     login: 'Sign in',
   }[mode];
-  const control = (title, name, type, placeholder, autocomplete, value = '', extra = '') => `
-  <div class="account-row">
-    <div class="account-label"><label for="cc-${name}">${title}</label>${extra}</div>
-    <div class="account-input">
-      <input class="cc-field" id="cc-${name}" name="${name}" type="${type}" autocomplete="${autocomplete}" placeholder="${placeholder}" value="${esc(value)}" required autocapitalize="none" spellcheck="false" ${type === 'password' ? (name === 'currentPassword' ? '' : 'minlength="8" maxlength="128"') : name === 'username' ? 'pattern="[A-Za-z0-9_.\\-]{3,50}" title="3 to 50 letters, digits, dots, underscores or hyphens" maxlength="50"' : 'maxlength="100"'}>
-      ${type === 'password' ? btn('Show', 'reveal', '', 'plain', 'aria-label="Show password"') : ''}
-    </div>
-  </div>`;
-  const email = registration
-    ? control('Email address', 'email', 'email', 'you@example.com', 'email', address)
-    : control('Username or email', 'email', 'text', 'Enter username or email', 'username', address);
-  const recovery = registration ? '' : btn('Forgot password?', 'recover', '', 'plain recovery-link');
-  const secret = control(
-    'Password',
-    registration ? 'password' : 'currentPassword',
-    'password',
-    registration ? '8+ chars: upper, lower & number' : 'Enter your password',
-    registration ? 'new-password' : 'current-password',
-    '',
-    recovery,
-  );
   let body, description;
   if (mode === 'resetRequest') {
-    description = 'Enter the email for your Member or Moderator account.';
-    body = form(
-      mode,
-      control(
-        'Account email',
-        'email',
-        'email',
-        'you@example.com',
-        'email',
-        previous.includes('@') ? previous : '',
-      ),
-      'Send reset code',
-    );
+    description = 'Enter the email for your Member or Moderator account to get a reset code.';
+    body = form(mode, accountField('Email address', 'email', 'email', 'email',
+      previous.includes('@') ? previous : '', 'maxlength="100"'), 'Send reset code');
   } else if (mode === 'resetConfirm') {
     description = 'If your account exists, check your email for a six-digit code.';
-    const code = field(
-      'Reset code',
-      'otp',
-      '',
-      'text',
-      'required inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"',
-    );
-    const passwordRow = (label, name, placeholder) =>
-      `<div class="secret">${control(label, name, 'password', placeholder, 'new-password')}</div>`;
     body = form(
       mode,
-      code +
-        passwordRow('New password', 'newPassword', 'New password') +
-        passwordRow('Confirm password', 'confirmPassword', 'Repeat password'),
+      codeField('6-digit reset code') +
+        newSecret('newPassword', 'New password') +
+        accountField('Confirm password', 'confirmPassword', 'password', 'new-password', '',
+          'minlength="8" maxlength="128"'),
       'Reset password',
     );
   } else if (otp) {
-    description = 'Enter the six-digit code we sent you.';
+    description = 'Enter the six-digit code we sent to your email.';
     body = verify();
-  } else {
-    description = registration
-      ? 'Join events, host your own and earn rewards.'
-      : reason
-        ? `Sign in to ${reason}.`
-        : 'Use your username or email to continue.';
+  } else if (registration) {
+    description = 'Join Concordia to discover events and book tickets.';
     body = form(
       mode,
-      (registration
-        ? control('Username', 'username', 'text', 'Choose a username', 'username', username)
-        : '') +
-        email +
-        `<div class="secret">${secret}</div>`,
-      registration ? 'Create account' : 'Sign in',
+      accountField('Username', 'username', 'text', 'username', username,
+        'pattern="[A-Za-z0-9_.\\-]{3,50}" title="3 to 50 letters, digits, dots, underscores or hyphens" maxlength="50"') +
+        accountField('Email address', 'email', 'email', 'email', address, 'maxlength="100"') +
+        newSecret('password', 'Password'),
+      'Create account',
+    );
+  } else {
+    description = reason ? `Sign in to ${reason}.` : 'Sign in to your Concordia account.';
+    body = form(
+      mode,
+      accountField('Username or email', 'email', 'text', 'username', address, 'maxlength="100"') +
+        accountField('Password', 'currentPassword', 'password', 'current-password') +
+        btn('Forgot password?', 'recover', '', 'recovery-link'),
+      'Sign in',
     );
   }
   const links =
     resetting || otp
       ? (mode === 'resetConfirm' ? btn('Request another code', 'recover', '', 'plain') : '') +
         btn('Back to sign in', 'auth', 'login', 'plain')
-      : (registration ? 'Already a member?' : 'New to Concordia?') +
+      : (registration ? 'Already have an account?' : 'New to Concordia?') +
         btn(registration ? 'Sign in' : 'Sign up', 'auth', registration ? 'login' : 'register', 'plain');
-  const content = `<h2>${title}</h2><p>${description}</p>${body}<div class="pass-switch">${links}</div>`;
-  const d =
-    old ||
-    modal(
-      title,
-      `<div class="portal"><section class="pass-form">
-      <div class="pass-brand"><span class="mark"></span>Concordia</div>
-      <div class="account-content">${content}</div>
-    </section></div>`,
-      'auth access-pass cc-account',
-    );
+  const heading = `<div class="account-intro">
+    <h2>${mode === 'login' ? 'Welcome back' : title}</h2>
+    <p id="account-description">${description}</p>
+  </div>`;
+  const fields = `<div class="account-fields">${body}<div class="account-links">${links}</div></div>`;
+  const d = old || modal(title,
+    `<section id="account-panel">
+      <canvas class="account-wave" aria-hidden="true"></canvas>
+      <div class="account-art" aria-hidden="true">
+        <div class="account-brand"><img src="resources/assets/cc.svg" alt="" width="100" height="70">Concordia</div>
+      </div>
+      <div class="account-sheet">${heading}${fields}</div>
+    </section>`, 'auth access-pass cc-account');
+  d.dataset.step = mode;
+  if (!old) {
+    import('./account-art.js').then(({ mountAccountArt }) => {
+      if (d.open) mountAccountArt(d);
+    }).catch(() => console.warn('Account animation unavailable. Showing the Concordia logo.'));
+  }
   if (old) {
-    // Keep the open dialog, original focus target and backdrop through account steps.
+    // Keep one live dialog and one copy of the active form while the sheet resizes.
+    const height = d.offsetHeight;
+    d.getAnimations().find((animation) => animation.id === 'account-resize')?.cancel();
     d.setAttribute('aria-label', title);
     $('.modalbar h2', d).textContent = title;
-    $('.account-content', d).innerHTML = content;
+    $('.account-intro', d).outerHTML = heading;
+    $('.account-fields', d).outerHTML = fields;
     assignIds(d);
+    paint();
     d.scrollTop = 0;
+    if (matchMedia('(prefers-reduced-motion: no-preference)').matches && height !== d.offsetHeight) {
+      d.animate({ height: [`${height}px`, `${d.offsetHeight}px`], overflow: ['clip', 'clip'] },
+        { id: 'account-resize', duration: 360, easing: 'cubic-bezier(.22,.85,.22,1)' });
+    }
+  }
+  d.setAttribute('aria-describedby', 'account-description');
+  const passwordInput = $('input[aria-describedby="account-rules"]', d);
+  if (passwordInput) {
+    const update = () => showPasswordProgress(passwordInput);
+    passwordInput.addEventListener('input', update);
+    passwordInput.addEventListener('change', update);
+    update();
   }
   if (resetting) d.dataset.accountId = previous;
   else delete d.dataset.accountId;
@@ -240,7 +257,6 @@ actions.reveal = (_, b) => {
   const show = input.type === 'password';
   input.type = show ? 'text' : 'password';
   b.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-  b.textContent = show ? 'Hide' : 'Show';
 };
 async function authenticate(form) {
   const output = $('.feedback', form);
@@ -248,7 +264,7 @@ async function authenticate(form) {
   const op = form.dataset.form;
   if (op === 'register') {
     const pw = form.elements.password?.value || '';
-    if (pw.length < 8 || !/[A-Z]/.test(pw) || !/[a-z]/.test(pw) || !/[0-9]/.test(pw)) {
+    if (!meetsPasswordRules(pw)) {
       output.textContent =
         'Password must be 8–128 characters and include uppercase, lowercase, and a number.';
       return;
@@ -366,7 +382,7 @@ forms.resetConfirm = async (f) => {
     $('.feedback', f).textContent = 'New password and confirmation do not match.';
     return;
   }
-  if (np.length < 8 || !/[A-Z]/.test(np) || !/[a-z]/.test(np) || !/[0-9]/.test(np)) {
+  if (!meetsPasswordRules(np)) {
     $('.feedback', f).textContent =
       'Password must be 8–128 characters and include uppercase, lowercase, and a number.';
     return;

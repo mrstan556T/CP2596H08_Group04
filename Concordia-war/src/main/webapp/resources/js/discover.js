@@ -224,13 +224,30 @@ function loadEntries() {
 }
 export function eventCommands() {
   loadEntries();
-  return entries.map((e) => ({
-    name: e.title,
-    terms: [venue(e), eventType(e)?.name, formatEvent(e)].join(' '),
-    icon: 'calendar-days',
-    subtitle: formatEvent(e),
-    go: () => actions.eventInfo(e.index),
-  }));
+  const now = Date.now();
+  return entries.map((e) => {
+    const place = venue(e);
+    const date = formatEvent(e);
+    const cost = e.ticketPrice == null ? '' : ticket(e);
+    return {
+      key: 'event:' + e.id,
+      name: e.title,
+      terms: [
+        place, eventType(e)?.name || e.category, e.host, e.sourceName, date,
+        onDate(e, now, 1) ? 'today hom nay' : '',
+        onDate(e, now, 2) ? 'tomorrow ngay mai' : '',
+        onDate(e, now, 3) ? 'weekend cuoi tuan' : '',
+        online(e) ? 'truc tuyen' : '',
+        cost === 'Free' ? 'free mien phi' : cost ? 'paid co phi ' + cost : '',
+      ].join(' '),
+      icon: 'calendar-days',
+      image: imageFor(e),
+      date,
+      place,
+      cost,
+      go: () => actions.navigate('events/' + encodeURIComponent(e.id)),
+    };
+  });
 }
 function picks() {
   return [...entries]
@@ -465,13 +482,13 @@ actions.planDay = (day) => {
     .join('');
   paint();
 };
-function onDate({ start, lastDay }, now) {
+function onDate({ start, lastDay }, now, when = filters.when) {
   const day = dateKey(start),
     today = dateKey(now);
   const diff = (Date.parse(day) - Date.parse(today)) / 86400000;
   const last = (Date.parse(dateKey(lastDay)) - Date.parse(today)) / dayMs;
   const weekday = (new Date(today).getUTCDay() + 6) % 7;
-  switch (filters.when) {
+  switch (when) {
     case 1:
       return diff <= 0 && last >= 0;
     case 2:

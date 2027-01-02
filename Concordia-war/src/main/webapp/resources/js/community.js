@@ -1,11 +1,12 @@
 import { mountRewards, mountAchievements } from './rewards.js';
 import { accountControl, signedIn, roleHome, isStaff, roleLabel, authTab } from './auth.js';
-import { loadTickets, cachedTicketsHtml } from './admission.js';
+import { loadTickets } from './admission.js';
+import { ticketPeriodControl, ticketWorkspace } from './ticket-view.js';
 import { peekProfile } from './home-sections.js';
 
 import { showDrafts, syncDraftCount } from './drafts.js';
-import { monthCounts, calendarPicks, savedEvents } from './discover.js';
-import { pageHeader, actions, btn, ib, icon, esc, $, $$, paint, empty } from './ui.js';
+import { savedEvents } from './discover.js';
+import { pageHeader, actions, btn, icon, esc, $, $$ } from './ui.js';
 import { landing, mountLanding } from './landing.js';
 
 import { disputes, mountRequests } from './tickets.js';
@@ -96,7 +97,10 @@ export function memberBar(page, guest = false) {
       staff
         ? `<span class="staff-preview-pill" title="Read-only preview of public pages">${icon('eye', 14)}<span>${esc(roleLabel())} · Read-only</span></span>${accountControl('staff-signout')}`
         : guest
-          ? `<div class="account-actions" data-active="${authTab()}" role="group" aria-label="Account">${btn('Sign in', 'auth', 'login', 'login-link')}${btn('Sign up', 'auth', 'register', 'register-link')}</div>`
+          ? `<div class="account-actions" data-active="${authTab()}" role="group" aria-label="Account">
+              ${btn('Sign in', 'auth', 'login', 'login-link', 'aria-haspopup="dialog"')}
+              ${btn('Sign up', 'auth', 'register', 'register-link', 'aria-haspopup="dialog"')}
+            </div>`
           : `<details id="me" class="account-dropdown"><summary class="round account-avatar" aria-label="Profile and account" title="Profile &amp; account" ${isAccountPage(page) ? 'aria-current="page"' : ''}>${peekProfile()?.avatarUrl ? `<img src="${esc(peekProfile().avatarUrl)}" alt="">` : icon('user-round', 20)}</summary><div class="account-menu" role="menu">
         <div class="account-menu-head" id="menu-user-head"><strong>${esc(peekProfile()?.fullName || peekProfile()?.username || 'Member')}</strong><small>${peekProfile()?.username ? '@' + esc(peekProfile().username) : 'Concordia'}</small></div>
         <hr class="account-menu-sep">
@@ -195,6 +199,7 @@ function sectionSwitcherHtml(group, activeId) {
 }
 function memberHeaderCta(id) {
   const g = groupFor(id);
+  if (id === 'tickets') return ticketPeriodControl();
   if (['events', 'rewards'].includes(g.key) && g.pages.length > 1) return sectionSwitcherHtml(g, id);
   if (id === 'disputes') return btn('New request', 'openDisputeModal', '', 'primary');
   if (id === 'favorites') return btn('Export calendar', 'exportSaved', '', 'outline');
@@ -246,138 +251,72 @@ export function patchMemberPage(id) {
   body.innerHTML = memberBodyHtml(id);
   return true;
 }
-const calendarDate = () =>
-  new Date(new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }) + 'T00:00:00');
-const today = calendarDate();
+let selectedTicketPeriod = 'UPCOMING';
 document.addEventListener('ticketperiod', ({ detail }) => {
-  const dt = new Date(detail);
-  if (Number.isFinite(+dt)) {
-    const local = new Date(+dt + 7 * 3600000);
-    month = new Date(local.getUTCFullYear(), local.getUTCMonth(), 1);
-    day = null;
-    if ($('.agenda')) redrawCalendar();
+  const ts = Date.parse(detail);
+  if (!Number.isFinite(ts)) return;
+  selectedTicketPeriod = new Date(ts + 7 * 3600000).toISOString().slice(0, 7);
+  const list = $('#my-tickets');
+  if (list) {
+    list.dataset.date = selectedTicketPeriod;
+    loadTickets();
   }
 });
-let month = new Date(today.getFullYear(), today.getMonth(), 1),
-  day = null,
-  ticketScope = 'UPCOMING';
-function monthView() {
-  const y = month.getFullYear(),
-    m = month.getMonth(),
-    len = new Date(y, m + 1, 0).getDate(),
-    counts = monthCounts(y, m, len);
-  return `<div class="between">${ib('chevron-left', 'Previous month', 'month', -1)}<strong>${month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</strong>${ib('chevron-right', 'Next month', 'month', 1)}</div><div class="date-grid">${['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((n) => '<small>' + n + '</small>').join('')}${'<span></span>'.repeat((month.getDay() + 6) % 7)}${Array.from({ length: len }, (_, i) => btn('<span>' + (i + 1) + '</span>' + (counts[i] ? '<b>' + counts[i] + '</b>' : ''), 'day', i + 1, new Date(y, m, i + 1).toDateString() === today.toDateString() ? 'today' : '', `aria-label="${i + 1}, ${counts[i]} public events" aria-pressed="${day === i + 1}"`)).join('')}</div>`;
-}
+document.addEventListener('sessionchange', () => { selectedTicketPeriod = 'UPCOMING'; });
 function draftsPage() {
-  return `<div class="host-desk">
+  return `<div class="host-desk ev-pane-in">
+    <div class="ev-hero-bar">
+      <span class="ev-hero-arc-o" aria-hidden="true"></span>
+      <span class="ev-hero-arc-b" aria-hidden="true"></span>
+      <div class="ev-hero-stats">
+        <div class="ev-hero-stat">
+          <div><small>Saved drafts</small><strong data-draft-total>0 drafts</strong></div>
+        </div>
+      </div>
+      <div class="ev-hero-actions">
+        <button type="button" class="ev-hero-cta" data-do="loadDraft" data-id="new">New draft</button>
+      </div>
+    </div>
     <section class="panel host-drafts-panel">
       <div class="panel-head-row">
         <div>
           <h2>Saved drafts</h2>
-          <p class="cc-muted" style="margin:4px 0 0">Stored locally in this browser. Save multiple event drafts and resume any time.</p>
+          <p class="cc-muted" style="margin:4px 0 0">Saved locally in this browser.</p>
         </div>
-        ${btn('New draft', 'loadDraft', 'new', 'primary')}
       </div>
       <div class="draft-index"><p class="cc-muted">Checking local drafts…</p></div>
     </section>
   </div>`;
 }
+
 function schedule(id) {
   const hosting = id === 'events';
-  const selected = day && new Date(month.getFullYear(), month.getMonth(), day);
-  const date = selected && selected.toLocaleDateString('sv-SE');
   if (hosting)
-    return `<div class="host-desk">
-    <div class="host-command-bar panel">
-      <div class="host-command-left">
-        <span class="host-command-label">Paid Host</span>
-        <div id="host-verification" role="status"><span class="cc-skel" style="width:160px;height:24px;border-radius:99px"></span></div>
-      </div>
-      <div class="host-command-right">
-        <a class="host-create-cta" href="#/member/create">New event</a>
-      </div>
-    </div>
-    <section class="panel host-events-panel"><div class="panel-head-row"><h2>Hosted events</h2></div><div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div></section>
-    </div>`;
-  const period =
-    ticketScope === 'UPCOMING' && !day
-      ? 'UPCOMING'
-      : date || month.getFullYear() + '-' + String(month.getMonth() + 1).padStart(2, '0');
-  const monthLabel = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const titleLabel =
-    period === 'UPCOMING'
-      ? 'Upcoming passes'
-      : day
-        ? new Date(month.getFullYear(), month.getMonth(), day || 1).toLocaleDateString('en-US', {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          })
-        : 'Monthly passes';
-  const monthStepper =
-    period !== 'UPCOMING'
-      ? `<div class="ticket-month-nav" role="group" aria-label="Choose month">
-          ${ib('chevron-left', 'Previous month', 'month', -1, 'month-step')}
-          <span class="ticket-month-label">${esc(monthLabel)}</span>
-          ${ib('chevron-right', 'Next month', 'month', 1, 'month-step')}
-          ${btn('Today', 'today', '', 'outline month-today')}
-        </div>`
-      : '';
-  return `<div class="agenda tickets-workspace">
-    <div class="tickets-toolbar">
-      <div class="tickets-toolbar-left">
-        <h2 id="dateTitle">${esc(titleLabel)}</h2>
-        ${monthStepper}
-      </div>
-      <div class="tickets-toolbar-right">
-        <div class="smart-search ticket-quick-search">${icon('search', 14)}<input type="search" name="ticketSearch" aria-label="Filter passes" placeholder="Filter passes"></div>
-        <div class="seg-tabs ticket-scope-tabs" role="tablist" aria-label="Ticket period">
-          ${btn('Upcoming', 'ticketScope', 'UPCOMING', '', `role="tab" aria-selected="${period === 'UPCOMING'}"`)}
-          ${btn('By month', 'ticketScope', 'MONTH', '', `role="tab" aria-selected="${period !== 'UPCOMING'}"`)}
+    return `<div class="host-desk ev-pane-in">
+    <div class="ev-hero-bar host-command-bar">
+      <span class="ev-hero-arc-o" aria-hidden="true"></span>
+      <span class="ev-hero-arc-b" aria-hidden="true"></span>
+      <div class="ev-hero-stats">
+        <div class="ev-hero-stat">
+          <div><small>Hosted events</small><strong data-ev-stat-total>—</strong></div>
+        </div>
+        <span class="ev-hero-sep" aria-hidden="true"></span>
+        <div class="ev-hero-stat">
+          <div><small>Total guests</small><strong data-ev-stat-regs>—</strong></div>
+        </div>
+        <span class="ev-hero-sep" aria-hidden="true"></span>
+        <div class="ev-hero-stat ev-hero-verify">
+          <div><small>Paid Host</small><div id="host-verification" role="status"><span class="cc-skel" style="width:120px;height:22px;border-radius:99px"></span></div></div>
         </div>
       </div>
+      <div class="ev-hero-actions">
+        <a class="ev-hero-cta" href="#/member/create">New event</a>
+      </div>
     </div>
-    <div id="my-tickets" role="status" data-date="${period}">${cachedTicketsHtml(period)}</div>
-  </div>`;
+    <div id="hosted-list"><div class="cc-skel-card" aria-label="Loading hosted events"></div></div>
+    </div>`;
+  return ticketWorkspace(selectedTicketPeriod);
 }
-function redrawCalendar() {
-  const id = location.hash.split('/').pop();
-  const previous = document.activeElement;
-  const controls = (root) => [...root.querySelectorAll('button[data-do]')];
-  const focusIndex = controls($('.agenda')).indexOf(previous);
-  const replacement = document.createElement('template');
-  replacement.innerHTML = schedule(id);
-  $('.agenda').replaceWith(replacement.content.querySelector('.agenda'));
-  paint();
-  loadTickets();
-  if (focusIndex >= 0) {
-    controls($('.agenda'))
-      .find((b) => b.dataset.do === previous.dataset.do && b.dataset.id === previous.dataset.id)
-      ?.focus({ preventScroll: true });
-  }
-}
-actions.ticketScope = (mode) => {
-  ticketScope = mode === 'UPCOMING' ? 'UPCOMING' : 'MONTH';
-  if (ticketScope === 'UPCOMING') day = null;
-  redrawCalendar();
-};
-actions.month = (i) => {
-  day = null;
-  ticketScope = 'MONTH';
-  month.setMonth(month.getMonth() + Number(i));
-  redrawCalendar();
-};
-actions.today = () => {
-  month = new Date(today.getFullYear(), today.getMonth(), 1);
-  day = today.getDate();
-  ticketScope = 'MONTH';
-  redrawCalendar();
-};
-actions.day = (i) => {
-  day = day === +i ? null : +i;
-  ticketScope = day ? 'MONTH' : 'UPCOMING';
-  redrawCalendar();
-};
 function compactHostActions(root) {
   if (!root?.isConnected) return;
   // Keep all host row action buttons visible inline (no dropdown hiding Stats/Cancel)

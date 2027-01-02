@@ -4,7 +4,9 @@ import { reviewForm } from './tickets.js';
 import { exportTicketIcs } from './discover.js';
 import { isStaff, roleLabel } from './auth.js';
 import { $, actions, esc, btn, icon, modal, empty, paint, toast } from './ui.js';
+import { catalog } from './data.js';
 import { qr } from './qr.js';
+import { countdownText, ticketStubKind, mountTicketList } from './ticket-view.js';
 
 const money = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const date = (iso) =>
@@ -160,224 +162,269 @@ async function getQuote(eventId, trigger, offerId, voucherId, previous) {
   }
 }
 let current;
-const ticketCache = new Map();
-document.addEventListener('sessionchange', () => ticketCache.clear());
-document.addEventListener('ticketperiod', () => ticketCache.clear());
+document.addEventListener('sessionchange', () => current?.abort());
 
-const localIsoDate = (iso) => new Date(Date.parse(iso) + 7 * 3600000).toISOString().slice(0, 10);
-
-function cachedRowsFor(period) {
-  if (ticketCache.has(period)) return ticketCache.get(period);
-  if (period?.length === 10 && ticketCache.has(period.slice(0, 7))) {
-    const monthRows = ticketCache.get(period.slice(0, 7));
-    return monthRows.filter((r) => r.startDate && localIsoDate(r.startDate) === period);
-  }
-  return null;
+function canPresentTicket(r) {
+  return r.isHolder === true && ['VALID', 'CONFIRMED'].includes(r.status) &&
+    !['POSTPONED', 'CANCELLED', 'CANCELED'].includes(r.eventStatus) &&
+    typeof r.code === 'string' && /^[a-zA-Z0-9_-]{1,17}$/.test(r.code);
 }
 
-function ticketBadgeTone(st) {
-  if (['VALID', 'ADMITTED', 'CONFIRMED', 'CHECKED_IN', 'ACCEPTED'].includes(st)) return 'ok';
-  if (['PENDING_PAYMENT', 'PENDING_APPROVAL', 'WAITLISTED', 'INVITED'].includes(st)) return 'warn';
-  if (['CANCELED', 'VOID', 'DECLINED', 'NO_SHOW', 'REFUNDED'].includes(st)) return 'danger';
-  return 'info';
+// The list only receives display data. QR and order information stay in the detail handler.
+function ticketSummary(r) {
+  const forGuest = r.isBuyer === true && r.isHolder === false;
+  const hasQr = r.hasQr === true && r.isHolder === true;
+  const [action, actionIcon] = hasQr ? ['Show QR code', 'qr-code']
+    : canResumePayment(r) ? ['Continue payment', 'arrow-right']
+      : canReviewTicket(r) ? ['Write a review', 'star']
+        : [forGuest ? 'View order' : 'View ticket', 'ticket'];
+  return {
+    title: r.title, startDate: r.startDate, endDate: r.endDate, venue: r.venue, eventId: r.eventId,
+    status: r.status, upcoming: r.upcoming,
+    hasQr, forGuest, number: /^\d+$/.test(r.id) ? String(r.id) : '',
+    statusLabel: Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable',
+    action, actionIcon,
+  };
 }
 
-const monthShortFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', month: 'short' });
-const dayNumFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', day: 'numeric' });
-const weekdayShortFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short' });
-const timeOnlyFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', hour: 'numeric', minute: '2-digit' });
-const fullDateFmt = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Ho_Chi_Minh', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-
-function countdownText(iso) {
-  const diff = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(diff)) return '';
-  if (diff <= 0) return 'Live or started';
-  const hrs = Math.round(diff / 3600000);
-  if (hrs < 1) return 'Starting soon';
-  if (hrs < 24) return `In ${hrs} ${hrs === 1 ? 'hour' : 'hours'}`;
-  const days = Math.ceil(diff / 86400000);
-  if (days === 1) return 'Tomorrow';
-  return `In ${days} days`;
+function canReviewTicket(r) {
+  return Boolean(r.isHolder === true && r.id &&
+    (['CHECKED_IN', 'ADMITTED'].includes(r.status) || r.verifiedAttendance) &&
+    !r.reviewId && r.canReview === true && Date.parse(r.endDate) <= Date.now());
+}
+function canResumePayment(r) {
+  return r.isBuyer === true && r.status === 'PENDING_PAYMENT' && r.id && r.canResume === true;
 }
 
-let lastLoadedRows = [];
-
-function ticketsMarkup(rows) {
-  lastLoadedRows = Array.isArray(rows) ? rows : [];
-  if (!rows.length) {
-    return (
-      empty('No passes for this view', 'Switch periods or explore upcoming live events.', 'ticket') +
-      '<div class="center" style="margin-top:14px"><a class="new-event" href="#/member/discover">Explore events</a></div>'
-    );
-  }
-  return `<div class="pass-stack">${rows
-    .map((r, i) => {
-      const dt = new Date(r.startDate);
-      const tone = ticketBadgeTone(r.status);
-      const valid = ['VALID', 'CONFIRMED'].includes(r.status);
-      const statusText = Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable';
-      const primaryLabel = valid ? 'QR Pass' : r.canReview ? 'Review' : 'Details';
-      const cd = countdownText(r.startDate);
-      return `<article class="pass-card" data-tone="${tone}" data-search="${esc((r.title + ' ' + (r.venue || '')).toLowerCase())}">
-        <div class="pass-stub" aria-hidden="true">
-          <span class="pass-mon">${esc(monthShortFmt.format(dt))}</span>
-          <strong class="pass-day">${esc(dayNumFmt.format(dt))}</strong>
-          <span class="pass-wk">${esc(weekdayShortFmt.format(dt))}</span>
-        </div>
-        <div class="pass-main">
-          <div class="pass-title-row">
-            <strong class="ticket-title">${esc(r.title)}</strong>
-            <span class="status-badge" data-tone="${tone}">${esc(statusText)}</span>
-            ${cd ? `<span class="pass-countdown">${esc(cd)}</span>` : ''}
-          </div>
-          <p class="pass-meta">
-            <span>${esc(fullDateFmt.format(dt))} · GMT+7</span>
-            ${r.venue ? `<span class="dot-sep">·</span><span class="pass-venue">${esc(r.venue)}</span>` : ''}
-          </p>
-        </div>
-        <div class="pass-actions">
-          <button type="button" class="${valid ? 'primary' : 'outline'} ticket-link" data-ticket="${i}">${valid ? icon('qr-code', 14) + ' ' : ''}${primaryLabel}</button>
-          ${r.eventId ? `<a class="btn-outline-link" href="#/events/${encodeURIComponent(r.eventId)}">Event</a>` : ''}
-          <button type="button" class="outline pass-ics-btn" data-do="ticketIcs" data-id="${i}" aria-label="Add to calendar" title="Add to calendar">${icon('calendar-plus', 15)}</button>
-        </div>
-      </article>`;
-    })
-    .join('')}</div><div class="ticket-no-matches" hidden>${empty('No matching passes', 'Try a different event name or venue.', 'search')}</div>`;
+// Summary pages contain no admission codes. Recheck access when a specific ticket is opened.
+async function getTicketSummaries(root, signal) {
+  const rows = [];
+  let beforeId;
+  do {
+    const page = await request('tickets.list', { view: 'summary', period: 'ALL', beforeId }, signal);
+    if (!root.isConnected || signal.aborted) return [];
+    if (!Array.isArray(page?.items)) throw new Error();
+    rows.push(...page.items.map(ticketSummary));
+    const next = page.nextBeforeId;
+    if (next != null && (!Number.isSafeInteger(next) || next <= 0 || (beforeId && next >= beforeId))) throw new Error();
+    beforeId = next;
+    if (beforeId) $('#tickets-summary-bar').textContent = `Loading tickets… ${rows.length} loaded`;
+  } while (beforeId);
+  return rows;
 }
 
-function filterPasses() {
-  const root = $('#my-tickets');
-  const message = root?.querySelector('.ticket-no-matches');
-  if (!message) return;
-  const query = $('[name="ticketSearch"]')?.value.trim().toLowerCase() || '';
-  let matches = 0;
-  for (const card of root.querySelectorAll('.pass-card')) {
-    card.hidden = !card.dataset.search.includes(query);
-    if (!card.hidden) matches++;
-  }
-  message.hidden = matches > 0;
-}
-document.addEventListener('input', (e) => {
-  if (e.target.name === 'ticketSearch') filterPasses();
-});
-
-actions.ticketIcs = (idx) => {
-  const row = lastLoadedRows[Number(idx)];
-  if (row) exportTicketIcs(row);
-};
-
-export function cachedTicketsHtml(period) {
-  const rows = cachedRowsFor(period);
-  return rows ? ticketsMarkup(rows, period) : '<div class="cc-skel-card" aria-label="Loading tickets"></div>';
-}
-
-export async function loadTickets(force = false) {
+export async function loadTickets() {
   current?.abort();
   const root = $('#my-tickets');
   if (!root) return;
-  const controller = (current = new AbortController());
-  const period = root.dataset.date;
-  if (force) ticketCache.delete(period);
+  current = new AbortController();
+  const { signal } = current;
+  root.setAttribute('aria-busy', 'true');
+  const summary = $('#tickets-summary-bar');
+  summary.textContent = 'Loading tickets…';
+  root.innerHTML = '<div class="cc-skel-card" aria-hidden="true"></div>';
+  let opening = false;
+  async function present(ticketId, button) {
+    if (opening || !ticketId) return;
+    opening = true;
+    button?.setAttribute('aria-busy', 'true');
+    try {
+      const result = await request('tickets.list', { period: 'ALL', ticketId }, signal);
+      if (signal.aborted || !root.isConnected || (button && !button.isConnected)) return;
+      if (result?.length !== 1 || String(result[0].id) !== String(ticketId)) throw new Error();
+      openTicket(result[0]);
+    } catch {
+      if (signal.aborted || !root.isConnected) return;
+      toast('Ticket unavailable. Refresh your tickets and try again.');
+      if (!button) history.replaceState(null, '', '#/member/tickets');
+    } finally {
+      button?.removeAttribute('aria-busy');
+      opening = false;
+    }
+  }
   try {
-    let rows = force ? null : cachedRowsFor(period);
-    if (!rows) {
-      rows = await request('tickets.list', { period, timeZone: 'Asia/Ho_Chi_Minh' }, controller.signal);
-      if (!root.isConnected || controller.signal.aborted) return;
-      if (!Array.isArray(rows)) throw new Error();
-      ticketCache.set(period, rows);
-      root.innerHTML = ticketsMarkup(rows, period);
-      paint();
-    } else if (!root.querySelector('.ticket-link, .empty')) {
-      root.innerHTML = ticketsMarkup(rows, period);
-      paint();
-    }
-    if (!root.isConnected || controller.signal.aborted) return;
-    filterPasses();
-    root.onclick = (e) => {
-      const button = e.target.closest('[data-ticket]');
-      if (!button) return;
-      const r = rows[button.dataset.ticket];
-      const ticketPath = r.id ? '#/member/tickets/' + encodeURIComponent(r.id) : null;
-      if (ticketPath && location.hash !== ticketPath) history.pushState(null, '', ticketPath);
-      const holder = r.isHolder === true,
-        buyer = r.isBuyer === true;
-      const admitted =
-        holder &&
-        ['CONFIRMED', 'CHECKED_IN', 'VALID', 'ADMITTED'].includes(r.status) &&
-        !['POSTPONED', 'CANCELLED', 'CANCELED'].includes(r.eventStatus);
-      const code =
-        admitted &&
-        ['VALID', 'CONFIRMED'].includes(r.status) &&
-        typeof r.code === 'string' &&
-        /^[a-zA-Z0-9_-]{1,17}$/.test(r.code)
-          ? qr(r.code)
-          : '';
-      const ticketTone = ['VALID', 'CONFIRMED', 'CHECKED_IN', 'ADMITTED', 'ACCEPTED'].includes(r.status)
-        ? 'ok'
-        : ['CANCELED', 'VOID', 'DECLINED', 'NO_SHOW'].includes(r.status)
-          ? 'warn'
-          : 'info';
-      const detail = modal(
-        buyer ? 'Order details' : 'Ticket details',
-        `<h2>${esc(r.title)}</h2><span class="status-pill" data-tone="${ticketTone}">${Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable'}</span>
-        <p>${date(r.startDate)} (GMT+7)</p>${admitted ? '<p>' + esc(r.venue) + '</p>' : ''}
-        ${code ? '<div class="ticket-qr">' + code + '</div>' : ''}${admitted && ['VALID', 'CONFIRMED'].includes(r.status) && r.code ? '<p class="ticket-code">Ticket code · <code>' + esc(r.code) + '</code></p>' : ''}
-        ${r.status === 'OFFERED' && r.offerId && r.eventId && Date.parse(r.expiresAt) > Date.now() ? `<p>Claim by ${date(r.expiresAt)} (GMT+7)</p>${btn('Review offer', 'claimOffer', '', 'primary')}` : ''}
-        ${r.status === 'OFFERED' && Date.parse(r.expiresAt) <= Date.now() ? '<p>This offer has expired.</p>' : ''}
-        ${buyer && r.id && r.canCancel === true && ['WAITLISTED', 'PENDING_APPROVAL', 'CONFIRMED', 'VALID'].includes(r.status) ? btn(cancelLabel(r.status), 'cancelTicket') : ''}
-        ${r.eventStatus === 'COMPLETED' ? btn('Reviews', 'eventReviews', r.eventId) : ''}
-        ${holder && r.id && (['CHECKED_IN', 'ADMITTED'].includes(r.status) || r.verifiedAttendance) && !r.reviewId && r.canReview === true && Date.parse(r.endDate) <= Date.now() ? btn('Write a review', 'ticketReview') : ''}
-        ${buyer && r.status === 'PENDING_PAYMENT' && r.id && r.canResume === true ? btn('Continue to payment', 'resumePayment', '', 'primary') : ''}
-        ${r.eventStatus === 'POSTPONED' ? '<p>Postponed · Admission paused</p>' : ''}
- ${buyer && r.receiptId ? '<p>Receipt ' + esc(r.receiptId) + '</p>' : ''}
- ${r.previousStartDate ? '<p>Previous date · ' + date(r.previousStartDate) + '</p>' : ''}
- ${(r.history || []).map((x) => '<p>' + esc(x.status) + ' · ' + date(x.at) + '</p>').join('')}
- <a href="#/member/disputes">${buyer && (r.newStart ? changeRefund(r) : r.canRefund && !r.openClaim) ? 'Request refund' : 'Get support'}</a>`,
-      );
-      detail.addEventListener('close', () => {
-        if (location.hash === ticketPath) history.replaceState(null, '', '#/member/tickets');
-      });
-      const review = $('[data-do=ticketReview]', detail);
-      if (review)
-        review.onclick = () => {
-          const d = modal('Review event', reviewForm());
-          const ticket = document.createElement('input');
-          ticket.type = 'hidden';
-          ticket.name = 'ticketId';
-          ticket.value = r.id;
-          $('form', d).append(ticket);
-        };
-      const resume = $('[data-do=resumePayment]', detail);
-      if (resume)
-        resume.onclick = async () => {
-          resume.disabled = true;
-          try {
-            const result = await request('tickets.resumePayment', { ticketId: r.id, version: r.version });
-            if (!detail.open) return;
-            if (result.id !== r.id || result.status !== 'PENDING_PAYMENT') throw new Error();
-            location.assign(resolveCheckoutPath(result.checkoutPath));
-          } catch {
-            toast('Payment unavailable. Check the latest ticket status.');
-            loadTickets();
-          }
-        };
-      const cancel = $('[data-do=cancelTicket]', detail);
-      if (cancel) cancel.onclick = () => confirmCancel(r, detail);
-      const claim = $('[data-do=claimOffer]', detail);
-      if (claim) claim.onclick = () => getQuote(String(r.eventId), claim, r.offerId);
-    };
-    paint();
-    const route = location.hash.split('/')[3];
-    if (route && location.hash.startsWith('#/member/tickets/') && !$('dialog[open]')) {
-      const index = rows.findIndex((r) => r.id && encodeURIComponent(r.id) === route);
-      if (index >= 0) $('[data-ticket="' + index + '"]', root).click();
-    }
+    const rows = await getTicketSummaries(root, signal);
+    if (!root.isConnected || signal.aborted) return;
+    mountTicketList(root, rows, (index) => {
+      if (rows[index]) exportTicketIcs(rows[index]);
+    }, signal);
+    root.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-ticket]');
+      if (button) present(rows[button.dataset.ticket]?.number, button);
+    }, { signal });
+    const match = location.hash.match(/^#\/member\/tickets\/(\d+)$/);
+    if (match && !$('dialog[open]')) present(match[1]);
   } catch {
-    if (controller.signal.aborted) return;
-    root.innerHTML = '<p>Could not load tickets.</p>' + btn('Retry', 'reloadTickets');
+    if (signal.aborted || !root.isConnected) return;
+    root.setAttribute('aria-busy', 'false');
+    summary.textContent = 'Tickets unavailable';
+    root.innerHTML = `<div class="ticket-empty" role="alert">
+      ${icon('wifi-off', 32)}<h2>Could not load tickets</h2>
+      <p>Check your connection and try again.</p>${btn('Retry', 'reloadTickets')}
+    </div>`;
+    paint();
   }
 }
-actions.reloadTickets = () => loadTickets(true);
+actions.reloadTickets = () => loadTickets();
+
+function ticketDetailsHtml(r) {
+  const holder = r.isHolder === true,
+    buyer = r.isBuyer === true;
+  const admitted =
+    holder &&
+    ['CONFIRMED', 'CHECKED_IN', 'VALID', 'ADMITTED'].includes(r.status) &&
+    !['POSTPONED', 'CANCELLED', 'CANCELED'].includes(r.eventStatus);
+  const kind = ticketStubKind(r.status);
+  const statusLabel = Object.hasOwn(labels, r.status) ? labels[r.status] : 'Status unavailable';
+  const cd = kind === 'valid' || kind === 'pending' ? countdownText(r.startDate) : '';
+  const canCancelBtn =
+    buyer && r.id && r.canCancel === true && ['WAITLISTED', 'PENDING_APPROVAL', 'CONFIRMED', 'VALID'].includes(r.status);
+  const canWriteReview = canReviewTicket(r);
+  const canClaimOffer = r.status === 'OFFERED' && r.offerId && r.eventId && Date.parse(r.expiresAt) > Date.now();
+  const expiredOffer = r.status === 'OFFERED' && Date.parse(r.expiresAt) <= Date.now();
+  const canResumePay = canResumePayment(r);
+  const supportText =
+    buyer && (r.newStart ? changeRefund(r) : r.canRefund && !r.openClaim) ? 'Request refund' : 'Get support';
+  const historyItems = Array.isArray(r.history) ? r.history : [];
+  const factItems = [
+    buyer && r.receiptId ? `<div><small>Receipt</small><strong>${esc(r.receiptId)}</strong></div>` : '',
+    r.previousStartDate ? `<div><small>Previous date</small><strong>${esc(date(r.previousStartDate))}</strong></div>` : '',
+    historyItems.length
+      ? `<div><small>Latest update</small><strong>${esc(historyItems[historyItems.length - 1].status)} · ${esc(date(historyItems[historyItems.length - 1].at))}</strong></div>`
+      : '',
+  ].filter(Boolean);
+
+  const cover = catalog.find((e) => e.id === String(r.eventId) && e.isPublic !== false)?.bannerUrl;
+  return `<div class="tk-pass-sheet" data-kind="${kind}">
+    <button type="button" class="tk-pass-close" data-do="close" aria-label="Close">${icon('x', 18)}</button>
+    <div class="tk-pass-main">
+      <section class="tk-pass-art">
+        ${cover ? `<img class="tk-pass-photo" src="${esc(cover)}" alt="">` : ''}
+        <div class="tk-pass-brand"><img src="resources/assets/cc.svg" width="27" height="19" alt="">Concordia</div>
+        <div class="tk-pass-info">
+          <div class="tk-pass-status"><strong>${esc(statusLabel)}</strong>${cd ? `<span>${esc(cd)}</span>` : ''}</div>
+          <h2>${esc(r.title)}</h2>
+          <p>${icon('calendar-days', 16)}<span>${esc(date(r.startDate))} · GMT+7</span></p>
+          ${admitted && r.venue ? `<p>${icon('map-pin', 16)}<span>${esc(r.venue)}</span></p>` : ''}
+        </div>
+      </section>
+      ${canPresentTicket(r) ? `<section class="tk-scan">
+        <button type="button" class="tk-zoom" aria-pressed="false" aria-label="Enlarge QR code">
+          <span class="ticket-qr" aria-hidden="true">${qr(r.code)}</span>
+          <span class="tk-zoom-label">${icon('maximize-2', 14)}<span>Enlarge QR code</span></span>
+        </button>
+        <div class="tk-code-row">
+          <button type="button" data-tk-reveal aria-pressed="false">${icon('eye', 15)}<span>Show code</span></button>
+          <button type="button" data-tk-copy>${icon('copy', 15)}<span>Copy</span></button>
+        </div>
+      </section>` : ''}
+    </div>
+    <div class="tk-pass-actions">
+      ${r.eventStatus === 'POSTPONED' ? '<p class="tk-notice-pill">Postponed · Admission paused</p>' : ''}
+      ${canClaimOffer ? `<div class="tk-cta-block"><p>Claim by ${esc(date(r.expiresAt))} (GMT+7)</p>${btn('Review offer', 'claimOffer', '', 'primary tk-btn-az')}</div>` : ''}
+      ${expiredOffer ? '<p class="tk-notice-pill">This offer has expired.</p>' : ''}
+      ${canResumePay ? `<div class="tk-cta-block">${btn('Continue to payment', 'resumePayment', '', 'primary tk-btn-vm')}</div>` : ''}
+      ${canWriteReview ? `<div class="tk-cta-block">${btn('Write a review', 'ticketReview', '', 'primary tk-btn-az')}</div>` : ''}
+      ${r.eventStatus === 'COMPLETED' ? `<div class="tk-cta-block">${btn('Reviews', 'eventReviews', r.eventId, 'outline')}</div>` : ''}
+      ${factItems.length ? `<div class="tk-facts-grid">${factItems.join('')}</div>` : ''}
+      ${
+        historyItems.length > 1
+          ? `<details class="tk-history-box"><summary>Status history (${historyItems.length})</summary><ul>${historyItems
+              .map((x) => `<li><strong>${esc(x.status)}</strong><span>${esc(date(x.at))}</span></li>`)
+              .join('')}</ul></details>`
+          : ''
+      }
+      <div class="tk-pass-foot">
+        <button type="button" data-tk-modal-ics>${icon('calendar-plus', 16)}<span>Add to calendar</span></button>
+        <a href="#/member/disputes">${icon('circle-help', 16)}${supportText}</a>
+        ${canCancelBtn ? btn(cancelLabel(r.status), 'cancelTicket', '', 'tk-cancel-btn') : ''}
+      </div>
+    </div>
+  </div>`;
+}
+
+function openTicket(r) {
+  const ticketPath = '#/member/tickets/' + encodeURIComponent(r.id);
+  if (location.hash !== ticketPath) history.pushState(null, '', ticketPath);
+  const detail = ticketDialog(r);
+  detail.addEventListener('close', () => {
+    if (location.hash === ticketPath) history.replaceState(null, '', '#/member/tickets');
+  });
+}
+
+export function ticketDialog(r) {
+  const detail = modal(r.isBuyer ? 'Order details' : 'Ticket details', ticketDetailsHtml(r), 'ticket-pass-dialog');
+  const photo = $('.tk-pass-photo', detail);
+  if (photo) {
+    photo.onerror = () => photo.remove();
+    if (photo.complete && !photo.naturalWidth) photo.remove();
+  }
+  const zoom = $('.tk-zoom', detail);
+  if (zoom) {
+    const toggleZoom = () => {
+      const enlarged = detail.classList.toggle('is-enlarged');
+      const label = enlarged ? 'Back to ticket' : 'Enlarge QR code';
+      zoom.setAttribute('aria-pressed', String(enlarged));
+      zoom.setAttribute('aria-label', label);
+      $('.tk-zoom-label span', zoom).textContent = label;
+      detail.scrollTop = 0;
+    };
+    zoom.onclick = toggleZoom;
+    detail.addEventListener('cancel', (event) => {
+      if (!detail.classList.contains('is-enlarged')) return;
+      event.preventDefault();
+      toggleZoom();
+      zoom.focus();
+    });
+    const reveal = $('[data-tk-reveal]', detail);
+    reveal.onclick = () => {
+      const visible = reveal.getAttribute('aria-pressed') !== 'true';
+      reveal.setAttribute('aria-pressed', String(visible));
+      $('span', reveal).textContent = visible ? r.code : 'Show code';
+    };
+    const copy = $('[data-tk-copy]', detail);
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(r.code);
+        $('span', copy).textContent = 'Copied';
+        setTimeout(() => { $('span', copy).textContent = 'Copy'; }, 1800);
+      } catch {
+        if (reveal.getAttribute('aria-pressed') === 'false') reveal.click();
+        toast('Select the code to copy.');
+      }
+    };
+  }
+  $('[data-tk-modal-ics]', detail).onclick = () => exportTicketIcs(ticketSummary(r));
+  const review = $('[data-do=ticketReview]', detail);
+  if (review)
+    review.onclick = () => {
+      const d = modal('Review event', reviewForm(), 'v6-form-dialog');
+      const ticket = document.createElement('input');
+      ticket.type = 'hidden';
+      ticket.name = 'ticketId';
+      ticket.value = r.id;
+      $('form', d).append(ticket);
+    };
+  const resume = $('[data-do=resumePayment]', detail);
+  if (resume)
+    resume.onclick = async () => {
+      resume.disabled = true;
+      try {
+        const result = await request('tickets.resumePayment', { ticketId: r.id, version: r.version });
+        if (!detail.open) return;
+        if (result.id !== r.id || result.status !== 'PENDING_PAYMENT') throw new Error();
+        location.assign(resolveCheckoutPath(result.checkoutPath));
+      } catch {
+        toast('Payment unavailable. Check the latest ticket status.');
+        loadTickets();
+      }
+    };
+  const cancel = $('[data-do=cancelTicket]', detail);
+  if (cancel) cancel.onclick = () => confirmCancel(r, detail);
+  const claim = $('[data-do=claimOffer]', detail);
+  if (claim) claim.onclick = () => getQuote(String(r.eventId), claim, r.offerId);
+  return detail;
+}
 
 const cancelLabel = (status) =>
   status === 'WAITLISTED'
@@ -389,23 +436,35 @@ function confirmCancel(row, parent) {
   const label = cancelLabel(row.status);
   const d = modal(
     label + '?',
-    `<strong>${esc(row.title)}</strong><p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p><div class="modal-actions">${btn(label, 'confirmCancel', '', 'primary')}${btn('Go back', 'close')}</div><p class="feedback" role="alert"></p>`,
+    `<div class="v6-form-banner is-warn">
+      <strong>${esc(row.title)}</strong>
+      <p>${esc(row.cancelTerms || 'You will lose your place. This action cannot be undone.')}</p>
+    </div>
+    <div class="v6-modal-actions">
+      ${btn('Go back', 'close', '', 'outline v6-btn-out')}
+      ${btn(label, 'confirmCancel', '', 'v6-btn-danger-fill')}
+    </div>
+    <p class="feedback" role="alert"></p>`,
+    'v6-form-dialog is-danger',
   );
   const button = $('[data-do=confirmCancel]', d);
   button.onclick = async () => {
     if (button.disabled) return;
     button.disabled = true;
+    button.dataset.busy = 'true';
     try {
       const result = await request('tickets.cancel', { ticketId: row.id, version: row.version });
       if (result?.id !== row.id || result.status !== 'CANCELED') throw new Error();
-      ticketCache.clear();
       d.close();
       parent.close();
-      loadTickets(true);
+      loadTickets();
       toast('Registration canceled.');
     } catch {
       $('.feedback', d).textContent = 'Cancellation not confirmed. Refresh your tickets before retrying.';
+      button.disabled = false;
       loadTickets();
+    } finally {
+      delete button.dataset.busy;
     }
   };
 }

@@ -233,11 +233,40 @@ VALUES(?,?,?,?,?,?,?,?,?)
             boolean all = "ALL".equals(period);
             boolean upcoming = "UPCOMING".equals(period);
             check(all || upcoming || period.matches("[0-9]{4}-[0-9]{2}(-[0-9]{2})?"));
+            String upcomingFilter =
+                    "(e.EndDate>=GETUTCDATE() OR t.AdmissionStatus IN ('VALID','PENDING_PAYMENT','OFFERED','INVITED'))";
+            if ("summary".equals(d.s("view"))) {
+                check(all && !d.input.containsKey("ticketId"));
+                // Paging by immutable ID keeps new purchases from shifting the next batch.
+                // Only a separate, owner-checked detail request needs the admission code.
+                int before = d.input.containsKey("beforeId") ? d.id("beforeId") : 0;
+                var items = d.rows(
+                        """
+SELECT TOP (101) t.TicketID id, t.EventID eventId, e.Title title, e.StartDate startDate, e.EndDate endDate,
+ e.Lifecycle eventStatus, t.AdmissionStatus status,
+ CONVERT(bit,IIF(%s,1,0)) upcoming,
+ IIF(t.AttendeeID=? AND t.AdmissionStatus IN ('VALID','ADMITTED'),e.Venue,NULL) venue,
+ CONVERT(bit,IIF(t.AttendeeID=?,1,0)) isHolder, CONVERT(bit,IIF(b.BuyerID=?,1,0)) isBuyer,
+ CONVERT(bit,IIF(t.AttendeeID=? AND t.AdmissionStatus='VALID' AND t.QRCode IS NOT NULL
+   AND e.Lifecycle NOT IN ('CANCELLED','CANCELED','POSTPONED'),1,0)) hasQr,
+ CONVERT(bit,IIF(t.AttendeeID=? AND t.AdmissionStatus='ADMITTED' AND e.Lifecycle='COMPLETED'
+   AND NOT EXISTS(SELECT 1 FROM EventReviews r WHERE r.TicketID=t.TicketID),1,0)) canReview
+FROM Tickets t JOIN Events e ON t.EventID=e.EventID JOIN Bookings b ON b.BookingID=t.BookingID
+WHERE (t.AttendeeID=? OR b.BuyerID=?) AND (?=0 OR t.TicketID<?)
+ORDER BY t.TicketID DESC
+""".formatted(upcomingFilter),
+                        d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, before, before);
+                if (items.size() <= 100) return json("items", items);
+                return json("items", Json.createArrayBuilder(items.subList(0, 100)).build(),
+                        "nextBeforeId", items.getJsonObject(99).getInt("id"));
+            }
+            boolean detail = d.input.containsKey("ticketId");
+            check(!detail || all);
             String filter =
-                    all
+                    detail ? "t.TicketID=?" : all
                             ? "1=1"
                             : upcoming
-                                    ? "(e.EndDate>=GETUTCDATE() OR t.AdmissionStatus IN ('VALID','PENDING_PAYMENT','OFFERED','INVITED'))"
+                                    ? upcomingFilter
                                     : "CONVERT(varchar(10),DATEADD(hour,7,e.StartDate),23) LIKE ?";
             String order = all ? "ORDER BY e.StartDate DESC" : "ORDER BY e.StartDate ASC";
             String sql =
@@ -259,7 +288,7 @@ WHERE (t.AttendeeID=? OR b.BuyerID=?) AND %s
 %s
 """
                             .formatted(filter, order);
-            if (all || upcoming) {
+            if (!detail && (all || upcoming)) {
                 return d.rows(sql, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid, d.uid);
             }
             return d.rows(
@@ -273,7 +302,7 @@ WHERE (t.AttendeeID=? OR b.BuyerID=?) AND %s
                     d.uid,
                     d.uid,
                     d.uid,
-                    period + "%");
+                    detail ? d.id("ticketId") : period + "%");
         }
         if (op.equals("tickets.checkIn")) {
             int event = d.id("eventId");

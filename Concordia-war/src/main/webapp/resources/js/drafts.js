@@ -1,6 +1,6 @@
 import { localScope } from './auth.js';
 // Only explicit user saves persist. No account, payment or ticket data is stored here.
-import { $, $$, actions, btn, icon, esc, modal, close, toast } from './ui.js';
+import { $, $$, actions, btn, icon, esc, modal, close, toast, paint } from './ui.js';
 
 let activeId;
 let activeTitle = '';
@@ -152,9 +152,42 @@ export async function showDrafts(root) {
     for (const trigger of $$('[data-drafts-trigger]')) {
       trigger.textContent = rows.length ? `Drafts (${rows.length})` : 'Drafts';
     }
-    root.innerHTML = rows.length
-      ? rows
-          .sort((a, b) => b.updated - a.updated)
+    const heroTotal = $('[data-draft-total]');
+    if (heroTotal) heroTotal.textContent = `${rows.length} ${rows.length === 1 ? 'draft' : 'drafts'}`;
+    const inPage = !!root.closest('.page-drafts');
+    const sorted = rows.sort((a, b) => b.updated - a.updated);
+    if (inPage) {
+      root.innerHTML = sorted.length
+        ? `<div class="ev-draft-grid">${sorted
+            .map(
+              ({ id, data, updated }) =>
+                `<article class="ev-draft-card">
+                  <div class="ev-draft-band">
+                    <h3>${esc(data?.title || 'Untitled draft')}</h3>
+                  </div>
+                  <div class="ev-draft-body">
+                    <p class="ev-draft-meta">${esc(draftMetaLine(data, updated))}</p>
+                    <div class="ev-draft-foot">
+                      <button type="button" class="ev-btn-az" data-do="loadDraft" data-id="${esc(id)}">Continue</button>
+                      <div class="ev-draft-sub-acts">
+                        <button type="button" class="outline ev-btn-out" data-do="duplicateDraft" data-id="${esc(id)}" title="Duplicate draft">Copy</button>
+                        <button type="button" class="ev-btn-danger" data-do="deleteDraft" data-id="${esc(id)}">Delete</button>
+                      </div>
+                    </div>
+                  </div>
+                </article>`,
+            )
+            .join('')}</div>`
+        : `<div class="ev-empty-v6">
+            <h3>No drafts saved yet</h3>
+            <p>Save an event as a draft to continue editing later.</p>
+            <button type="button" class="ev-btn-az" data-do="loadDraft" data-id="new">Create new draft</button>
+          </div>`;
+      paint();
+      return;
+    }
+    root.innerHTML = sorted.length
+      ? sorted
           .map(
             ({ id, data, updated }) =>
               `<div class="draft-row">

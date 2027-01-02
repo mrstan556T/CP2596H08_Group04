@@ -56,6 +56,39 @@ class Integration {
         }
     }
 
+    static void ticketWallet(Db member, Db outsider, int ticketId) throws Exception {
+        var save = conn.setSavepoint();
+        try {
+            member.update("""
+INSERT INTO Tickets (EventID, BookingID, AttendeeID, AdmissionStatus)
+SELECT t.EventID, t.BookingID, t.AttendeeID, 'VOID'
+FROM Tickets t CROSS JOIN (SELECT TOP (200) object_id FROM sys.all_objects) n
+WHERE t.TicketID=?
+""", ticketId);
+            var seen = new HashSet<Integer>();
+            int before = 0;
+            do {
+                var page = (before == 0
+                        ? run(member, "tickets.list", "period", "ALL", "view", "summary")
+                        : run(member, "tickets.list", "period", "ALL", "view", "summary", "beforeId", before)).asJsonObject();
+                var items = page.getJsonArray("items");
+                check(items.size() <= 100);
+                for (var item : items.getValuesAs(JsonObject.class)) {
+                    check(!item.containsKey("code") && seen.add(item.getInt("id")));
+                    if (item.getInt("id") == ticketId) check(item.getBoolean("hasQr"));
+                }
+                before = page.getInt("nextBeforeId", 0);
+            } while (before != 0);
+            check(seen.size() >= 201 && seen.contains(ticketId));
+            var detail = run(member, "tickets.list", "period", "ALL", "ticketId", ticketId).asJsonArray();
+            check(detail.size() == 1 && detail.getJsonObject(0).containsKey("code"));
+            check(run(outsider, "tickets.list", "period", "ALL", "ticketId", ticketId).asJsonArray().isEmpty());
+            denied(member, "tickets.list", "period", "ALL", "view", "summary", "beforeId", -1);
+        } finally {
+            conn.rollback(save);
+        }
+    }
+
     static void race(String url) throws Exception {
         var seed = new Db(conn, json(), 0, "");
         int host = create(seed, "MEMBER"), mod = create(seed, "MODERATOR");
@@ -424,7 +457,7 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
         var mod = new Db(conn, json(), create(seed, "MODERATOR"), "MODERATOR");
         int staff = create(seed, "PLATFORM_MANAGEMENT");
         var a = new Db(conn, json(), staff, "ADMIN");
-        var secret = UUID.randomUUID().toString();
+        var secret = UUID.randomUUID() + "Aa1";
         seed.update(
                 "UPDATE Users SET PasswordHash=? WHERE UserID=?",
                 Identity.password(secret, null),
@@ -542,6 +575,7 @@ CheckInOpensAt=SYSUTCDATETIME() WHERE EventID=?
             if (price == 0) {
                 run(m, "events.venue", "eventId", id);
                 check(ticket.getString("code").length() == 16);
+                ticketWallet(m, h, ticket.getInt("id"));
                 check(
                         run(h, "tickets.checkIn", "eventId", id, "code", ticket.getString("code"))
                                 .asJsonObject()

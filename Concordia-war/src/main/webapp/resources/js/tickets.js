@@ -21,13 +21,34 @@ export const tickets = () =>
 export function reviewForm() {
   return form(
     'review',
-    '<label>Rating<select name="rating" required><option value="">Choose a rating</option>' +
-      [1, 2, 3, 4, 5].map((n) => '<option value="' + n + '">' + n + '</option>').join('') +
-      '</select></label>' +
-      area('Comments (optional)', 'comment', '', ''),
+    `<div class="v6-rating-field">
+      <span class="v6-field-label">Rating</span>
+      <div class="v6-rating-pills" role="radiogroup" aria-label="Event rating">${[1, 2, 3, 4, 5]
+        .map(
+          (n) =>
+            `<button type="button" class="v6-rate-btn" data-do="pickRating" data-id="${n}" role="radio" aria-checked="false">${icon('star', 14)}<span>${n}</span></button>`,
+        )
+        .join('')}</div>
+      <select name="rating" class="v6-sr-select" required aria-label="Rating"><option value="">Choose a rating</option>${[1, 2, 3, 4, 5]
+        .map((n) => `<option value="${n}">${n}</option>`)
+        .join('')}</select>
+    </div>` +
+      area('Comments (optional)', 'comment', '', 'maxlength="500" placeholder="Share what stood out or what could be improved…"'),
     'Submit review',
   );
 }
+actions.pickRating = (val, btnEl) => {
+  const f = btnEl?.closest('form');
+  const sel = f?.querySelector('select[name="rating"]');
+  if (!sel) return;
+  sel.value = String(val);
+  sel.setCustomValidity('');
+  for (const b of f.querySelectorAll('.v6-rate-btn')) {
+    const active = Number(b.dataset.id) <= Number(val);
+    b.classList.toggle('is-lit', active);
+    b.setAttribute('aria-checked', String(b.dataset.id === String(val)));
+  }
+};
 let requestsCache = null;
 document.addEventListener('sessionchange', () => {
   requestsCache = null;
@@ -109,18 +130,40 @@ export const ledger = (coin = false) => {
   const opts = coin
     ? ['All', 'Check in', 'Games', 'Achievements', 'Redeem']
     : ['All', 'Add funds', 'Buy ticket', 'Escrow', 'Settlement', 'Withdraw', 'Ticket refund'];
+  if (coin) {
+    return `<section class="panel store-sub-panel coin-history-panel">
+      <div class="store-panel-head">
+        <div class="store-panel-title"><h2>Coin history</h2></div>
+        <button type="button" class="outline store-export-btn" data-do="exportLedgerCsv" data-id="coins">${icon('download', 14)}<span>Export CSV</span></button>
+      </div>
+      <div class="table-toolbar smart-bar coin-toolbar" data-dirty="false">
+        <div class="smart-search">${icon('search', 15)}<input type="search" data-coin-search aria-label="Filter transactions" placeholder="Search transactions"></div>
+        <div class="quick-filter-pills" role="tablist" aria-label="Filter coin activity">${opts
+          .map(
+            (t, i) =>
+              `<button type="button" role="tab" data-do="syncSelectPill" data-target="ledgerType" data-id="${i}" aria-selected="${i === 0}">${esc(t)}</button>`,
+          )
+          .join('')}</div>
+        <select name="ledgerType" class="sr-select" data-coin-type aria-label="Transaction type">${opts
+          .map((t, i) => `<option value="${i}">${esc(t)}</option>`)
+          .join('')}</select>
+        <span class="toolbar-meta coin-count-pill" data-row-count></span>
+      </div>
+      ${records('coins', table(['Time', 'Transaction', 'Change', 'New balance'], []))}
+    </section>`;
+  }
   return panel(
-    coin ? 'Coin history' : 'Transaction history',
+    'Transaction history',
     `<div class="table-toolbar smart-bar" data-dirty="false">
       <div class="smart-search">${icon('search', 15)}<input type="search" data-table-filter aria-label="Filter transactions" placeholder="Search transactions"></div>
-      <select name="ledgerType" data-local-filter="${coin ? 'coinType' : 'ledgerType'}" aria-label="Transaction type">${opts
+      <select name="ledgerType" data-local-filter="ledgerType" aria-label="Transaction type">${opts
         .map((t, i) => `<option value="${i}">${esc(t)}</option>`)
         .join('')}</select>
-      ${btn('Export CSV', 'exportLedgerCsv', coin ? 'coins' : 'ledger', 'outline tool-mini-btn')}
+      ${btn('Export CSV', 'exportLedgerCsv', 'ledger', 'outline tool-mini-btn')}
       ${btn('Clear', 'clearToolbar', '', 'plain toolbar-reset')}
       <span class="toolbar-meta" data-row-count></span>
     </div>` +
-      records(coin ? 'coins' : 'ledger', table(['Time', 'Transaction', 'Change', 'New balance'], [])),
+      records('ledger', table(['Time', 'Transaction', 'Change', 'New balance'], [])),
   );
 };
 actions.syncSelectPill = (idx, btnEl) => {
@@ -135,7 +178,7 @@ actions.syncSelectPill = (idx, btnEl) => {
   }
 };
 document.addEventListener('change', (e) => {
-  if (!['ledgerType', 'caseStatus'].includes(e.target?.name)) return;
+  if (!['ledgerType', 'caseStatus', 'voucherStatus'].includes(e.target?.name)) return;
   const bar = e.target.closest('.table-toolbar');
   if (!bar) return;
   for (const b of bar.querySelectorAll('.quick-filter-pills button')) {
@@ -144,6 +187,19 @@ document.addEventListener('change', (e) => {
 });
 actions.exportLedgerCsv = (kind) => {
   const wrap = document.querySelector(`[data-records="${kind}"]`);
+  if (wrap?._coinExport) {
+    const { headers, rows } = wrap._coinExport();
+    if (!rows.length) return toast('No matching rows to export.');
+    const csv = [headers, ...rows]
+      .map((r) => r.map((v) => '"' + String(v ?? '').trim().replaceAll('"', '""') + '"').join(','))
+      .join('\r\n');
+    const a = document.createElement('a');
+    a.download = `concordia-${kind}.csv`;
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    return toast(`Exported ${rows.length.toLocaleString('en-US')} records.`);
+  }
   const tbl = wrap?.querySelector('table');
   if (!tbl) return toast('No records to export.');
   const rows = [...tbl.querySelectorAll('tr')].filter((tr) => !tr.hidden && !tr.classList.contains('local-empty-row'));
